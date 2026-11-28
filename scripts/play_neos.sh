@@ -38,8 +38,11 @@ done
 cat <<EOF
 
 The bot is ready. Open http://localhost:$WEB_PORT in TWO browser windows.
+Log in with YOUR OWN MyCard account (free: click Sign Up on the login page). The
+bot has no account of its own: it plays through whichever window has AI Assist
+on. Both windows share your login, so you only sign in once.
 
-  Bot window:  log in with MyCard, click "Custom Room" (自定义房间), turn on
+  Bot window:  click "Custom Room" (自定义房间), turn on
                "Enable AI Assist", room password  $PASS
                pick a deck (Blue-Eyes plays best), click "Duel Ready".
   Your window: same site, "Custom Room", AI assist OFF, same password,

@@ -134,8 +134,10 @@ The first run builds Neos into `external/neos-ts` (needs node and npm). After th
 the script starts the bot on port 3001, serves Neos on http://localhost:4173, and prints
 a fresh room password like `NOCHECK#123456789`. Then:
 
-1. Open http://localhost:4173 in **two** browser windows and log in with a free
-   [MyCard](https://accounts.moecube.com) account. The language setting is under your
+1. Open http://localhost:4173 in **two** browser windows and log in with your own
+   free [MyCard](https://accounts.moecube.com) account (Sign Up on the login page).
+   The bot has no account: it plays through whichever window has AI Assist on, and
+   both windows share your login. The language setting is under your
    avatar → System Settings.
 2. **Bot window:** Match → Custom Room, turn on **Enable AI Assist**, enter the
    password, pick a deck, Duel Ready.
