@@ -54,6 +54,11 @@ perl -pi -e 's/Spec<(\w+)>\((\{[^{}]*\}), \{/Spec<$1>($2, std::tuple<$1, $1>{/g'
 # - Don't build EDOPro's core: YugiNath doesn't use it, and it fails on GCC 15+.
 sed -i 's/"ygopro-core 0.0.2", "edopro-core", /"ygopro-core 0.0.2", /' xmake.lua
 
+# - ygoinf (the AI server) crashed on any card outside the model's card list, so
+#   one Drytron card in the opponent's deck ended the bot's game. Treat unknown
+#   cards like face-down ones (id 0) instead.
+perl -0pi -e 's/    if code not in code_to_id:\n        raise ValueError\(f"Invalid code: \{code\}"\)\n/    if code not in code_to_id:\n        return 0  # unknown card: same as face-down\n/' ygoinf/ygoinf/features.py
+
 SO_DIR=ygoenv/ygoenv/ygopro
 if [ "${ENGINE:-source}" = "prebuilt" ]; then
   PYTAG=$(python -c 'import sys; print(f"cp{sys.version_info[0]}{sys.version_info[1]}")')
