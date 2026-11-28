@@ -2,6 +2,15 @@
 
 A Yu-Gi-Oh! bot that learns by playing itself and rebuilds its own deck.
 
+> [!IMPORTANT]
+> **The bot cannot be trained on the same problem twice.** Every training run,
+> on anyone's computer, plays games from seeds that have never been used before.
+> The [community ledger](community/ledger.jsonl) records every seed ever trained,
+> and GitHub automatically rejects a contribution that reuses one. Every run is new
+> practice, so the bot keeps getting better instead of replaying games it has
+> already seen. [Train it yourself](#train-the-bot-yourself) and your run becomes
+> part of the shared model.
+
 This first milestone is the whole loop working end to end, not a strong bot. One
 command runs as many rounds as you ask for. Each round does three things:
 
@@ -111,6 +120,57 @@ first, and prints a win-rate table with 95% confidence intervals. Without
 
 Defaults for anything not set live in `yuginath/config.py`.
 
+## Train the bot yourself
+
+Anyone with an NVIDIA GPU can make the shared model stronger. After the
+[setup](#setup):
+
+```bash
+gh auth login        # once: the GitHub CLI uploads your model and opens the pull request
+external/venv/bin/python -m yuginath --config config/blitz.toml community contribute --submit
+```
+
+That one command:
+
+1. downloads the latest community model (the last line of `community/ledger.jsonl`)
+2. picks a **problem nobody has trained before**: a seed whose game seeds overlap
+   no earlier run, checked against every line of the ledger
+3. trains the model on it (about 5 minutes on an RTX 4070 with `config/blitz.toml`;
+   `--iterations 400` trains about 5 times longer)
+4. plays 256 games of the new model against the one it started from. If the new
+   one wins less than half, training made it worse, and nothing is submitted.
+5. uploads the model to a release on your fork and opens a pull request adding one
+   line to the ledger
+
+Leave out `--submit` to train and test without sending anything.
+
+Every pull request is checked automatically ([ledger-check](.github/workflows/ledger-check.yml)):
+
+- the ledger is append-only, with one new line per pull request
+- the problem's seed and game seeds were never trained before
+- training started from the newest model, so the model only moves forward. If
+  someone else's run is merged while you train, run `contribute` again: you get a
+  new problem, so no work is repeated.
+- the new model beat the model it started from
+- the uploaded model's sha256 matches the ledger
+
+Once a contribution is merged, [ledger-publish](.github/workflows/ledger-publish.yml)
+copies its model into this repo's
+[`community-models`](https://github.com/NathansDomainSolutions/YugiNath/releases/tag/community-models)
+release, and the next contributor starts from it. Models are flax msgpack files:
+plain numbers, with no code that runs when they're loaded.
+
+Other commands:
+
+```bash
+python3 -m yuginath community used       # every problem already trained
+python3 -m yuginath community check      # validate the ledger, as CI does
+external/venv/bin/python -m yuginath community latest   # download the current model
+external/venv/bin/python -m yuginath play --checkpoint "$(external/venv/bin/python -m yuginath community latest)"
+```
+
+See [community/README.md](community/README.md) for what a ledger line holds.
+
 ## Where data lives
 
 | What | Where | In git? |
@@ -166,13 +226,15 @@ project.
 
 ## What's tested and what isn't
 
-- **Tested here:** `python3 -m pytest` runs 21 tests. They cover:
+- **Tested here:** `python3 -m pytest` runs 35 tests. They cover:
   - deck files, banlist parsing and deck rules, and the card list
   - 500 random mutations, all checked legal
   - successive halving and seat-balanced scoring
   - a full three-round loop on the fake backend
   - the real ygoenv runner, driven by stand-in `ygoenv`/`ygoai` modules (`tests/stubs/`)
   - the `play` output filter
+  - the community ledger: seeds match what cleanba.py really plays, reused or overlapping
+    seeds are rejected, history can't be edited, and the model only moves forward
 - **Run on a real machine** (Arch Linux, Python 3.12, RTX 4070, 2026-11-28):
   setup, `config/smoke.toml`, `config/blitz.toml` training and `play`.
 - **Not run yet:** the full `config/default.toml` run (3 rounds of 50 PPO updates

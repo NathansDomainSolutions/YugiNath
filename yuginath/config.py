@@ -59,6 +59,10 @@ DEFAULTS: dict = {
         "xla_device": "",
         "extra_args": [],
     },
+    "community": {
+        "repo": "NathansDomainSolutions/YugiNath",  # where the ledger and shared models live
+        "branch": "",  # empty: the repo's default branch
+    },
 }
 
 
