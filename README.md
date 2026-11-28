@@ -29,8 +29,8 @@ The starting deck is ygo-agent's tested Blue-Eyes list.
 
 The bot doesn't drive a game client. It runs its own copy of the rules engine,
 ygopro-core (the engine behind YGOPro), through ygo-agent's `ygoenv`, with no
-screen. That's how it can play thousands of duels quickly. Playing people in
-EDOPro or YGOPro is a later step.
+screen. That's how it can play thousands of duels quickly. To play it yourself,
+see [Play it in a private room](#play-it-in-a-private-room) or `play` below.
 
 ## Setup
 
@@ -119,6 +119,43 @@ first, and prints a win-rate table with 95% confidence intervals. Without
 - **Training per round:** `train.iterations`, plus the GPU ids.
 
 Defaults for anything not set live in `yuginath/config.py`.
+
+## Play it in a private room
+
+You can duel the bot in a private room in [Neos](https://github.com/DarkNeos/neos-ts),
+an open-source YGOPro web client, instead of the text duel:
+
+```bash
+scripts/play_neos.sh                      # the latest community model
+scripts/play_neos.sh path/to.flax_model   # any checkpoint
+```
+
+The first run builds Neos into `external/neos-ts` (needs node and npm). After that,
+the script starts the bot on port 3001, serves Neos on http://localhost:4173, and prints
+a fresh room password like `NOCHECK#123456789`. Then:
+
+1. Open http://localhost:4173 in **two** browser windows and log in with a free
+   [MyCard](https://accounts.moecube.com) account. The language setting is under your
+   avatar → System Settings.
+2. **Bot window:** Match → Custom Room, turn on **Enable AI Assist**, enter the
+   password, pick a deck, Duel Ready.
+3. **Your window:** Match → Custom Room, AI assist off, same password, pick a deck,
+   Duel Ready. Back in the bot window, Start Game.
+
+The room is on the public Koishi server, but no one else can join without the password.
+Keep the bot window visible, beside yours rather than behind it: browsers pause hidden
+tabs.
+
+The bot only knows the 864 cards in `pools/code_list.txt`, and that includes the cards
+it sees you play. Give it `decks/champion.ydk` (what it trained on), and play one of
+ygo-agent's decks yourself (import a `.ydk` from `external/ygo-agent/assets/deck/` in
+Neos's deck builder). These are fully covered: BestowedDragon, Blackwing, Branded60,
+CenturIon, Chimera, Floowandereeze, Hero, Labrynth, MaxDragon, Pachycephalo, Shaddoll,
+Shiranui, SinfulSnake, SnakeEyeAlter, SnakeEyeFire, SnakeEyeTear and Voiceless.
+
+Why a local build: Neos removed AI assist from neos.moecube.com in May 2026
+(neos-ts `dcc8cd4`), so the script builds the version just before that (`02c8b4b8`)
+and points it at your own bot. Dueling Nexus has no way to plug in an outside bot.
 
 ## Train the bot yourself
 
@@ -236,9 +273,15 @@ project.
   - the community ledger: seeds match what cleanba.py really plays, reused or overlapping
     seeds are rejected, history can't be edited, and the model only moves forward
 - **Run on a real machine** (Arch Linux, Python 3.12, RTX 4070, 2026-11-28):
-  setup, `config/smoke.toml`, `config/blitz.toml` training and `play`.
+  setup, `config/smoke.toml`, `config/blitz.toml` training and `play`. Also
+  `community contribute --submit` end to end: it trained on a fresh problem, won 66.4%
+  of 256 games against the genesis model and opened pull request #2, which passed the
+  ledger check. The head-to-head is sane: a model against itself scores 50.8%.
+  `scripts/play_neos.sh`: Neos builds and loads, the bot server answers, and the MyCard
+  login redirects back to it.
 - **Not run yet:** the full `config/default.toml` run (3 rounds of 50 PPO updates
-  and about 2,000 duels each).
+  and about 2,000 duels each), and a full Neos duel against the bot (it needs a MyCard
+  account).
 
 Two bugs made real runs before 2026-11-28 meaningless, and both now fail loudly:
 

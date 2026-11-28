@@ -11,6 +11,8 @@ permissions:
 concurrency: ledger-publish
 jobs:
   publish:
+    # Only what's merged: contribution branches pushed to this repo don't count.
+    if: github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
