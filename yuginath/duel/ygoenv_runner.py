@@ -62,7 +62,13 @@ def build_policy(job, obs_space, seed):
 
         def act(self, state, obs, infos, main, dones):
             r1, r2, probs = step(params, state[0], state[1], obs, main, dones)
-            return (r1, r2), np.array(probs).argmax(axis=1)
+            probs = np.array(probs)
+            if not np.isfinite(probs).all():
+                sys.exit(
+                    "the model returned NaN. Either the checkpoint diverged, or the card list "
+                    "has more cards than the model has room for (see pools/code_list.txt)."
+                )
+            return (r1, r2), probs.argmax(axis=1)
 
     return ModelPolicy()
 
@@ -70,7 +76,9 @@ def build_policy(job, obs_space, seed):
 def play_batch(job, deck1, deck2, n, seed, policy_cache, out, matchup_id, offset):
     import numpy as np
     import ygoenv
-    from ygoai.rl.utils import EnvPreprocess, RecordEpisodeStatistics
+    # ygoai.rl.env, not ygoai.rl.utils: utils imports torch, which ygo-agent only
+    # satisfies with an empty scripts/torch/ folder when run from its scripts dir.
+    from ygoai.rl.env import EnvPreprocess, RecordEpisodeStatistics
 
     threads = min(job.get("env_threads") or n, n)
     envs = ygoenv.make(
@@ -143,6 +151,7 @@ def main(job_path, out_path):
     job = json.loads(Path(job_path).read_text())
     if job.get("xla_device"):
         os.environ.setdefault("JAX_PLATFORMS", job["xla_device"])
+    os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")  # see train.py
     root = Path(job["ygo_agent_dir"])
     db = root / "assets" / "locale" / job.get("locale", "en") / "cards.cdb"
     code_list = job.get("code_list_file") or str(root / "scripts" / "code_list.txt")
@@ -157,6 +166,13 @@ def main(job_path, out_path):
         from ygoenv.edopro import init_module
     else:
         sys.exit(f"unknown env_id {env_id}")
+    # The engine reads card scripts from ./script/ and treats a missing file as
+    # an empty one, so from any other folder every card loses its effects.
+    scripts_dir = root / "scripts"
+    if not (scripts_dir / "script").is_dir():
+        sys.exit(f"card scripts not found at {scripts_dir / 'script'}; run the setup script")
+    out_path = Path(out_path).resolve()
+    os.chdir(scripts_dir)
     init_module(str(db), code_list, job["decks"])
 
     policy_cache = {}

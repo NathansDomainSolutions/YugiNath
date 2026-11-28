@@ -36,12 +36,17 @@ DEFAULTS: dict = {
         "env_id": "YGOPro-v1",
         "max_envs": 64,
         "xla_device": "",
+        # The model has 999 card slots; ygo-agent's own list now has 13,000+ cards,
+        # which silently turns the model's output into NaN. Keep this list's order:
+        # checkpoints depend on it.
+        "code_list_file": "pools/code_list.txt",
     },
     "train": {
         "backend": "ygo-agent",  # "ygo-agent" runs its cleanba.py PPO trainer; "none" skips training
         "ygo_agent_dir": "external/ygo-agent",
         "python": "external/venv/bin/python",
         "initial_checkpoint": "",
+        "code_list_file": "pools/code_list.txt",  # same list as [duel]; see there
         "iterations": 50,  # PPO updates per round; ygo-agent's demo beats random play after ~50
         "local_num_envs": 16,
         "num_actor_threads": 2,

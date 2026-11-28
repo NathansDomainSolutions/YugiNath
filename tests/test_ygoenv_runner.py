@@ -26,7 +26,7 @@ class RunnerWithStubs(unittest.TestCase):
             fake_root = Path(d) / "ygo-agent"
             (fake_root / "assets/locale/en").mkdir(parents=True)
             (fake_root / "assets/locale/en/cards.cdb").write_bytes(b"")
-            (fake_root / "scripts").mkdir()
+            (fake_root / "scripts/script").mkdir(parents=True)
             (fake_root / "scripts/code_list.txt").write_text("")
             old = os.environ.get("PYTHONPATH")
             os.environ["PYTHONPATH"] = str(ROOT / "tests/stubs")

@@ -1,0 +1,13 @@
+# About 5 minutes of training, tuned for speed on one RTX 4070 and 16 CPU threads
+# (about 6,000 steps/s, 1.6x the default settings). Train, then play:
+#   external/venv/bin/python -m yuginath --config config/blitz.toml train
+#   external/venv/bin/python -m yuginath play
+# Run `train` again for another 5 minutes; it continues where it left off.
+
+[train]
+iterations = 80                  # PPO updates (128 steps x 128 games each, 1.3M steps in all)
+local_num_envs = 64
+num_actor_threads = 2
+num_minibatches = 16
+learning_rate = 3e-4
+extra_args = ["--local-env-threads", "16", "--save-interval", "40", "--eval-interval", "40", "--log-frequency", "5"]

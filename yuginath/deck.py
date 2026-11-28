@@ -68,12 +68,16 @@ def read_ydk(path: str | Path) -> Deck:
 def write_ydk(deck: Deck, path: str | Path, comment: str | None = None) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [f"#created by yuginath{(' - ' + comment) if comment else ''}", "#main"]
+    # The comment goes at the end, not in the header: ygo-agent's deck reader ends
+    # the main deck at the first line containing "side" or "extra", comments too.
+    lines = ["#created by yuginath", "#main"]
     lines += [str(c) for c in deck.main]
     lines.append("#extra")
     lines += [str(c) for c in deck.extra]
     lines.append("!side")
     lines += [str(c) for c in deck.side]
+    if comment:
+        lines += [f"# {part}" for part in comment.splitlines()]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
 

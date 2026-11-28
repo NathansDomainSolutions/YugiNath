@@ -25,11 +25,40 @@ class DeckFiles(unittest.TestCase):
             again = read_ydk(write_ydk(deck, Path(d) / "x.ydk"))
         self.assertEqual((again.main, again.extra, again.side), (deck.main, deck.extra, deck.side))
 
+    def test_comment_cannot_cut_main_deck_for_ygo_agent(self):
+        # ygo-agent's C++ reader stops the main deck at any line containing
+        # "side" or "extra", so a comment saying so must not come before the cards.
+        deck = read_ydk(ROOT / "decks/champion.ydk")
+        with tempfile.TemporaryDirectory() as d:
+            path = write_ydk(deck, Path(d) / "x.ydk", "+3 Ash Blossom from its side deck, extra tweaks")
+            main = []
+            for line in path.read_text().splitlines():
+                if "side" in line or "extra" in line:
+                    break
+                if line.isdigit():
+                    main.append(int(line))
+            self.assertEqual(main, deck.main)
+            self.assertIn("side deck", path.read_text())
+
     def test_fingerprint_ignores_order_and_side(self):
         a = Deck([1, 2, 3], [9], [5])
         b = Deck([3, 1, 2], [9], [])
         self.assertEqual(a.fingerprint(), b.fingerprint())
         self.assertNotEqual(a.fingerprint(), Deck([1, 2, 4], [9]).fingerprint())
+
+
+class CardList(unittest.TestCase):
+    def test_covers_decks_and_pool_and_fits_the_model(self):
+        rows = [line.split() for line in (ROOT / "pools/code_list.txt").read_text().splitlines()]
+        codes = {int(r[0]) for r in rows}
+        self.assertEqual(len(codes), len(rows))
+        self.assertLessEqual(len(rows), 999)  # the model's card embedding table
+        needed = set(read_ydk(ROOT / "decks/champion.ydk").playing_counts())
+        needed |= set(read_ydk(ROOT / "decks/start/BlueEyes_ygo-agent.ydk").playing_counts())
+        for line in (ROOT / "pools/blue_eyes.txt").read_text().splitlines():
+            if line.split() and line.split()[0].isdigit():
+                needed.add(int(line.split()[0]))
+        self.assertEqual(needed - codes, set())
 
 
 class Banlists(unittest.TestCase):

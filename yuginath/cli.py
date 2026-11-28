@@ -1,6 +1,8 @@
 """Command line: `python -m yuginath <command>`.
 
   run       the whole loop (train -> mutate -> score), as many rounds as configured
+  train     only train the player on the champion deck
+  play      play a text duel against the trained player
   check     list the rules a deck breaks under the configured banlist
   repair    write a legal copy of a deck
   mutate    write N legal card-swap variants of a deck
@@ -18,8 +20,9 @@ from yuginath.config import load_config
 from yuginath.deck import read_ydk, write_ydk
 from yuginath.duel import get_backend
 from yuginath.evaluate import play_match
-from yuginath.loop import duel_settings, rules_from, run
+from yuginath.loop import duel_settings, rules_from, run, train_once
 from yuginath.mutate import MutationSettings, candidates, describe_change
+from yuginath.play import play
 from yuginath.pool import load_pool
 from yuginath.rules import problems, repair
 
@@ -37,6 +40,13 @@ def main(argv=None) -> int:
 
     r = sub.add_parser("run", help="run the train -> mutate -> score loop")
     r.add_argument("--rounds", type=int, help="override run.rounds")
+
+    sub.add_parser("train", help="only train the player (continues from the last checkpoint)")
+
+    pl = sub.add_parser("play", help="play a text duel against the trained player")
+    pl.add_argument("--second", action="store_true", help="let the player go first")
+    pl.add_argument("--checkpoint", help="defaults to the last one trained")
+    pl.add_argument("--deck", help="deck both sides use; defaults to the champion")
 
     c = sub.add_parser("check", help="check a deck against the rules and banlist")
     c.add_argument("deck")
@@ -62,6 +72,12 @@ def main(argv=None) -> int:
     if a.cmd == "run":
         run(a.config, a.rounds)
         return 0
+    if a.cmd == "train":
+        train_once(a.config)
+        return 0
+    if a.cmd == "play":
+        cfg = load_config(a.config)
+        return play(cfg, a.deck or cfg["run"]["champion"], a.checkpoint, a.second)
 
     cfg, banlist, pool, rules = _common(a.config)
     if a.cmd == "check":

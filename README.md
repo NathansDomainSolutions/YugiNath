@@ -25,14 +25,17 @@ EDOPro or YGOPro is a later step.
 
 ## Setup
 
-You need Ubuntu 22.04 or newer (on Windows, use WSL2), git, curl, make and
-Python 3.10, 3.11 or 3.12. A consumer NVIDIA GPU is enough for training.
-ygo-agent's author trained on a GTX 1650 laptop.
+You need Linux (Ubuntu 22.04 or newer, Arch, or WSL2 on Windows), git, curl, wget,
+make, cmake, [xmake](https://xmake.io), GCC 14 or older (alongside a newer one is
+fine: Arch `gcc14`, Ubuntu `g++-14`) and Python 3.10, 3.11 or 3.12 (`uv python
+install 3.12` works if your system Python is newer). A consumer NVIDIA GPU is enough
+for training. ygo-agent's author trained on a GTX 1650 laptop.
 
 ```bash
 git clone https://github.com/nathansdomainsolutions/yuginath.git
 cd yuginath
 CUDA=1 PYTHON=python3.12 scripts/setup_ygo_agent.sh   # leave out CUDA=1 without a GPU
+# PYTHON can be a full path, e.g. PYTHON=$(uv python find 3.12)
 ```
 
 The setup script:
@@ -40,12 +43,16 @@ The setup script:
 - makes a virtual environment in `external/venv`
 - installs JAX 0.4.28 or older and the libraries ygo-agent's trainer uses
 - clones ygo-agent into `external/ygo-agent` at a pinned commit
-- downloads its prebuilt engine for your Python version
-- runs its `make`, which downloads the card database and card scripts
+- applies a few small fixes to it (listed in the script)
+- builds its engine, ygopro_ygoenv, from source with xmake. ygo-agent's prebuilt
+  binaries are older than the pinned commit and crash on cards that declare a card
+  name, such as Crossout Designator. `ENGINE=prebuilt` uses them anyway.
+- downloads the card database and card scripts
 - plays 32 random duels to check the engine works
 
-If the prebuilt engine fails with a `GLIBCXX` error, see the troubleshooting
-section of ygo-agent's README.
+If the engine build fails, see the troubleshooting section of ygo-agent's README.
+Building with GCC 15 or newer fails inside the pinned libraries; the script picks
+`g++-14` (or older) automatically when it's installed.
 
 ## Running it
 
@@ -63,7 +70,21 @@ external/venv/bin/python -m yuginath run
 external/venv/bin/python -m yuginath run --rounds 10   # more rounds
 ```
 
-Running it again carries on: the next run starts from the saved champion and the
+## Train it, then play it
+
+```bash
+external/venv/bin/python -m yuginath --config config/blitz.toml train   # about 5 minutes on an RTX 4070
+external/venv/bin/python -m yuginath play            # you go first
+external/venv/bin/python -m yuginath play --second   # the player goes first
+```
+
+`play` is a text duel in the terminal: it lists your options, you type a number
+and press Enter, and `quit` stops. Both sides use the champion deck. It shows
+only what your seat can see. There's no board view yet, so scroll up to follow
+what's on the field. Five minutes of training makes a very weak opponent; run
+`train` again to keep going from the last checkpoint.
+
+Running `run` again carries on: the next run starts from the saved champion and the
 last checkpoint, with fresh random seeds.
 
 The pieces also work on their own:
@@ -145,16 +166,25 @@ project.
 
 ## What's tested and what isn't
 
-- **Tested here:** `python3 -m pytest` runs 17 tests. They cover:
-  - deck files, banlist parsing and deck rules
+- **Tested here:** `python3 -m pytest` runs 21 tests. They cover:
+  - deck files, banlist parsing and deck rules, and the card list
   - 500 random mutations, all checked legal
   - successive halving and seat-balanced scoring
   - a full three-round loop on the fake backend
   - the real ygoenv runner, driven by stand-in `ygoenv`/`ygoai` modules (`tests/stubs/`)
-- **Not run yet:** real duels and real training through ygo-agent. The runner
-  follows ygo-agent's `scripts/battle.py`, and training calls its
-  `scripts/cleanba.py`. Neither has run against the real engine in this repo yet.
-  `config/smoke.toml` is the first thing to run after setup.
+  - the `play` output filter
+- **Run on a real machine** (Arch Linux, Python 3.12, RTX 4070, 2026-11-28):
+  setup, `config/smoke.toml`, `config/blitz.toml` training and `play`.
+- **Not run yet:** the full `config/default.toml` run (3 rounds of 50 PPO updates
+  and about 2,000 duels each).
+
+Two bugs made real runs before 2026-11-28 meaningless, and both now fail loudly:
+
+- ygo-agent's current card list has more cards than the model has slots for, so
+  the model returned NaN and training learned nothing. YugiNath now uses
+  `pools/code_list.txt`.
+- Duels run by the YugiNath runner (not training) started in the wrong folder,
+  where the engine silently loads every card script as empty: no card had effects.
 
 Known gaps for the next steps:
 

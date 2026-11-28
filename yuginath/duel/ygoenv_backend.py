@@ -70,7 +70,7 @@ class YgoenvBackend:
             "ygo_agent_dir": str(self.ygo_agent_dir),
             "env_id": self.env_id,
             "locale": self.locale,
-            "code_list_file": self.code_list_file,
+            "code_list_file": str(Path(self.code_list_file).resolve()) if self.code_list_file else None,
             "decks": decks,
             "matchups": rows,
             "checkpoint": str(Path(checkpoint).resolve()) if checkpoint else None,

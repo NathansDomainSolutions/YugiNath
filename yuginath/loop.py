@@ -40,12 +40,37 @@ def duel_settings(cfg: dict) -> tuple[str, dict]:
     if backend == "ygoenv":
         d["work_dir"] = str(Path(cfg["run"]["runs_dir"]) / "duel_jobs")
         d["xla_device"] = d.get("xla_device") or None
-        d["python"] = str(Path(d["python"]).resolve()) if d.get("python") and "/" in d["python"] else d.get("python", "")
+        d["python"] = str(Path(d["python"]).absolute()) if d.get("python") and "/" in d["python"] else d.get("python", "")
     return backend, d
 
 
 def log(msg: str) -> None:
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+def train_once(config_path: str) -> str | None:
+    """Train the player on the champion deck, continuing from its last checkpoint."""
+    cfg = load_config(config_path)
+    R = cfg["run"]
+    runs_dir = Path(R["runs_dir"])
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    champion_path = Path(R["champion"])
+    if not champion_path.exists():
+        champion_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(R["start_deck"], champion_path)
+    state_path = runs_dir / "state.json"
+    state = json.loads(state_path.read_text()) if state_path.exists() else {}
+    checkpoint = state.get("checkpoint") or cfg["train"]["initial_checkpoint"] or None
+    done = int(state.get("trainings_done", 0))
+    log(f"training from {checkpoint or 'scratch'}")
+    run_id = f"{R['name']}-{time.strftime('%Y%m%d-%H%M%S')}"
+    checkpoint = get_trainer(cfg["train"]).train(
+        champion_path, checkpoint, runs_dir / "checkpoints" / run_id, int(R["seed"]) + done
+    )
+    state.update(checkpoint=checkpoint, trainings_done=done + 1)
+    state_path.write_text(json.dumps(state, indent=2))
+    log(f"player: {checkpoint}")
+    return checkpoint
 
 
 def run(config_path: str | None, rounds: int | None = None) -> list[dict]:

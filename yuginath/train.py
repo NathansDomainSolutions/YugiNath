@@ -14,6 +14,10 @@ import time
 from pathlib import Path
 
 
+# Size of ygo-agent's card embedding table (without --num-embeddings).
+MAX_CARDS = 999
+
+
 class NoTrainer:
     name = "none"
 
@@ -28,7 +32,15 @@ class YgoAgentTrainer:
         self.s = s
         self.root = Path(s["ygo_agent_dir"]).resolve()
         python = os.environ.get("YUGINATH_YGO_PYTHON") or s.get("python") or "python"
-        self.python = str(Path(python).resolve()) if os.sep in python else python
+        # absolute(), not resolve(): resolving follows the venv symlink to the base interpreter.
+        self.python = str(Path(python).absolute()) if os.sep in python else python
+
+    def code_list(self) -> Path:
+        path = Path(self.s["code_list_file"]).resolve()
+        cards = sum(1 for line in path.read_text().splitlines() if line.strip())
+        if cards > MAX_CARDS:
+            raise ValueError(f"{path} lists {cards} cards; the model only has room for {MAX_CARDS}")
+        return path
 
     def command(self, deck_path: Path, checkpoint: str | None, out_dir: Path, seed: int) -> list[str]:
         s = self.s
@@ -37,7 +49,7 @@ class YgoAgentTrainer:
         cmd = [
             self.python, "-u", "cleanba.py",
             "--deck", str(deck_path.resolve()),
-            "--code-list-file", str(self.root / "scripts" / "code_list.txt"),
+            "--code-list-file", str(self.code_list()),
             "--actor-device-ids", *map(str, s["actor_device_ids"]),
             "--learner-device-ids", *map(str, s["learner_device_ids"]),
             "--local-num-envs", str(s["local_num_envs"]),
@@ -65,6 +77,10 @@ class YgoAgentTrainer:
         out_dir.mkdir(parents=True, exist_ok=True)
         before = set(out_dir.glob("*.flax_model"))
         env = dict(os.environ)
+        # JAX grabs 75% of GPU memory up front by default; on a card the desktop
+        # already uses, cuBLAS then fails with "No BLAS support for stream".
+        env.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+        env.setdefault("XLA_PYTHON_CLIENT_MEM_FRACTION", ".9")  # room for bigger minibatches
         if self.s.get("xla_device"):
             env["JAX_PLATFORMS"] = self.s["xla_device"]
         cmd = self.command(deck_path, checkpoint, out_dir, seed)
