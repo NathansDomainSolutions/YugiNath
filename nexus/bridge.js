@@ -243,6 +243,15 @@
     },
   };
 
+  // Dueling Nexus drops ygopro's per-attacker "can attack directly" byte, and the
+  // model trained with it: without it, every attack looked like it needed a
+  // target, even into an empty board for game. Infer it from the board (no
+  // opponent monsters; misses only direct-attack card effects).
+  function canAttackDirectly(c) {
+    if (c.canDirectAttack !== undefined) return !!c.canDirectAttack;
+    return !(Game.fields[1].cards[4] || []).some((x) => x && (x.code || x.position));
+  }
+
   const DECIDE = {
     async GameSelectIdleCommand(m) {
       const cmds = [];
@@ -264,7 +273,7 @@
         data: { card_info: cardInfo(c), effect_description: c.effect || 0, direct_attackable: false, response: (i << 16) | 0 } }));
       (m.attackingCards || []).forEach((c, i) => cmds.push({ cmd_type: "attack",
         data: { card_info: cardInfo(c), effect_description: 0,
-          direct_attackable: !!(c.canDirectAttack ?? c.directAttackable ?? c.isDirectAttack), response: (i << 16) | 1 } }));
+          direct_attackable: canAttackDirectly(c), response: (i << 16) | 1 } }));
       if (m.canMainPhase2) cmds.push({ cmd_type: "to_m2" });
       if (m.canEndPhase) cmds.push({ cmd_type: "to_ep" });
       const r = (await predict({ msg_type: "select_battlecmd", battle_cmds: cmds })).response;
@@ -403,8 +412,12 @@
       if (S.enabled) {
         // DuelStarted comes once per duel; GameStart also comes again when the
         // connection drops and Dueling Nexus replays the board, mid-game.
-        if (m.type === "DuelStarted") S.newDuelPending = true;
+        // A reconnect replays DuelStarted too, so only a finished game (GameWin)
+        // or the first duel in this tab may start a new model duel; otherwise the
+        // model forgets the game, whose turn it is and who went first.
+        if (m.type === "DuelStarted" && !S.inDuel) S.newDuelPending = true;
         if (m.type === "GameStart" && S.newDuelPending) {
+          S.inDuel = true;
           S.newDuelPending = false; S.gameNo++; S.duelId = null; S.segments = [];
           S.firstPlayer = null; S.turnPlayer = 0; log("duel started");
         }
@@ -416,6 +429,7 @@
           log(m.player === 0 ? "bot WON" : m.player === 1 ? "bot lost" : "draw");
           reportResult(m.player);
           S.newDuelPending = true;
+          S.inDuel = false;
         }
         if (m.type === "RequestRpsMove" && !m.alreadySelected) setTimeout(() => Game.sendRpsMove(1 + Math.floor(Math.random() * 3)), 300);
         if (m.type === "RequestStartingPlayer") setTimeout(() => Game.sendStartingPlayer(true), 300);
