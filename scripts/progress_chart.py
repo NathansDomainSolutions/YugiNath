@@ -73,4 +73,8 @@ def svg(pts: list[tuple[str, int, float]]) -> str:
 if __name__ == "__main__":
     pts = points()
     Path("results/progress.svg").write_text(svg(pts))
+    # GitHub's file view doesn't always render SVG; a PNG always shows.
+    import shutil, subprocess
+    if shutil.which("rsvg-convert"):
+        subprocess.run(["rsvg-convert", "results/progress.svg", "-o", "results/progress.png"], check=False)
     print(f"results/progress.svg: {len(pts) - 1} rounds, now {pts[-1][2]:+.0f}")
