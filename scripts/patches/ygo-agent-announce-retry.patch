@@ -1,0 +1,40 @@
+--- a/ygoenv/ygoenv/ygopro/ygopro.h
++++ b/ygoenv/ygoenv/ygopro/ygopro.h
+@@ -3358,8 +3358,14 @@
+   // 1. read msg_ from data_ and update dp_
+   // 2. (optional) print information if verbose_ is true
+   // 3. update to_play_ and options_ if need action
++  // Declarations the core may still refuse: it answers MSG_RETRY to a card it
++  // won't accept (seen with "declare a monster" filters and newer cards), so
++  // we declare the next candidate instead of ending the episode.
++  std::vector<uint32_t> announce_rest_;
++
+   void handle_message() {
+     msg_ = int(data_[dp_++]);
++    if (msg_ != MSG_RETRY && msg_ != MSG_ANNOUNCE_CARD) announce_rest_.clear();
+     legal_actions_ = {};
+ 
+     if (verbose_) {
+@@ -4223,7 +4229,10 @@
+         loser->notify("You lost (" + l_reason + ").");
+       }
+     } else if (msg_ == MSG_RETRY) {
+-      throw std::runtime_error("Retry");
++      if (announce_rest_.empty()) throw std::runtime_error("Retry");
++      uint32_t next_code = announce_rest_.front();
++      announce_rest_.erase(announce_rest_.begin());
++      YGO_SetResponsei(pduel_, next_code);
+     } else if (msg_ == MSG_SELECT_BATTLECMD) {
+       auto player = read_u8();
+       auto activatable = read_cardlist_spec(player, true);
+@@ -5286,6 +5295,10 @@
+       callback_ = [this](int idx) {
+         const auto &action = legal_actions_[idx];
+         uint32_t resp = action.response_;
++        announce_rest_.clear();
++        for (const auto &o : legal_actions_) if (o.response_ != resp) announce_rest_.push_back(o.response_);
++        for (const auto &kv : cards_data_)
++          if (announce_rest_.size() < 4096 && !(kv.second.type & 0x4000) && kv.first != resp) announce_rest_.push_back(kv.first);
+         YGO_SetResponsei(pduel_, resp);
+       };
+     } else if (msg_ == MSG_SELECT_POSITION) {
