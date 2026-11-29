@@ -1,0 +1,27 @@
+# Sky Striker: the bot mains this deck in every training game, against a random deck
+# from runs/toon/decks in a random seat. Starts from the best Toon model (general play
+# carries over) and reads each card's text (pools/card_text_tcg.npy), so Sky Striker
+# cards it has never piloted don't start blank. Separate run: the Toon model is untouched.
+#   python3 -m yuginath --config config/skystriker.toml grind
+
+[run]
+name = "skystriker"
+champion = "decks/skystriker.ydk"
+start_deck = "decks/skystriker.ydk"
+runs_dir = "runs"
+
+[pool]
+file = "pools/toon.txt"
+
+[train]
+iterations = 300                   # about 5M steps per round
+local_num_envs = 64
+num_actor_threads = 2
+num_minibatches = 32
+learning_rate = 3e-4               # new deck: far from optimal, take bigger steps; lower later
+eval_episodes = 128
+timeout_s = 3600
+opponent_decks = "runs/toon/decks"
+initial_checkpoint = "runs/community/models/9e27-text.flax_model"
+card_text = "pools/card_text_tcg.npy"
+extra_args = ["--local-env-threads", "16", "--log-frequency", "20"]

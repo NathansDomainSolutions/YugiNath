@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import os
 import tomllib
 from pathlib import Path
 
@@ -49,6 +50,9 @@ DEFAULTS: dict = {
         "initial_checkpoint": "",
         "code_list_file": "pools/code_list_tcg.txt",  # same list as [duel]; see there
         "num_embeddings": 16384,  # card slots in the model; pools/code_list_tcg.txt must fit
+        # per-card text embeddings (scripts/embed_card_text.py) the model reads next to
+        # each card's ID; "" = off. A model with this input can't load without it.
+        "card_text": "",
         "iterations": 50,  # PPO updates per round; ygo-agent's demo beats random play after ~50
         "local_num_envs": 16,
         "num_actor_threads": 2,
@@ -82,4 +86,11 @@ def load_config(path: str | Path | None) -> dict:
     if path is None:
         return copy.deepcopy(DEFAULTS)
     with open(path, "rb") as f:
-        return _merge(DEFAULTS, tomllib.load(f))
+        cfg = _merge(DEFAULTS, tomllib.load(f))
+    # every trainer, evaluator and server process inherits this
+    text = cfg["train"].get("card_text")
+    if text:
+        os.environ["YGO_CARD_TEXT"] = str(Path(text).resolve())
+    else:
+        os.environ.pop("YGO_CARD_TEXT", None)
+    return cfg

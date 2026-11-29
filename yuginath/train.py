@@ -103,7 +103,7 @@ class YgoAgentTrainer:
         env.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
         # Not .9: the second round ran out of memory building CUDA graphs. And no
         # CUDA graphs at all: that's what failed.
-        env.setdefault("XLA_PYTHON_CLIENT_MEM_FRACTION", ".6")
+        env.setdefault("XLA_PYTHON_CLIENT_MEM_FRACTION", ".85")
         env.setdefault("XLA_FLAGS", "--xla_gpu_enable_command_buffer=")
         if self.s.get("xla_device"):
             env["JAX_PLATFORMS"] = self.s["xla_device"]

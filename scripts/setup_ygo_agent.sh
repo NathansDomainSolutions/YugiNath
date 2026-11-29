@@ -63,6 +63,7 @@ perl -0pi -e 's/    if code not in code_to_id:\n        raise ValueError\(f"Inva
 #   (the Toon deck) work: see scripts/patches/ygo-agent-core2026.patch.
 git checkout -q -- xmake.lua repo ygoenv
 git apply "$OLDPWD/scripts/patches/ygo-agent-core2026.patch"
+git apply "$OLDPWD/scripts/patches/ygo-agent-card-text.patch"  # card-text input (config train.card_text)
 
 SO_DIR=ygoenv/ygoenv/ygopro
 if [ "${ENGINE:-source}" = "prebuilt" ]; then
