@@ -1,0 +1,1 @@
+{"round": 1, "seed": 1042123639, "seed_ranges": [[84095571, 84095699], [84195571, 84195763]], "model": "9ddae7cf6c3a93a00c4df360ef88fe4774d96d27ab7b3ecc6c6bacea72c952ea", "eval": {"opponent": "base_model", "games": 256, "win_rate": 0.9805, "seed": 123639}, "iterations": 300}
