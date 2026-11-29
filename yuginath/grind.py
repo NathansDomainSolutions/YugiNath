@@ -72,6 +72,15 @@ def grind(cfg: dict, a) -> int:
 
     done = 0
     while a.rounds == 0 or done < a.rounds:
+        # `nexus learn` may have kept a model trained on real Dueling Nexus games since
+        # the last round (it repoints runs/nexus/current.txt): build on it, so lessons
+        # from real opponents aren't overwritten by the next self-play best.
+        pointer = Path("runs/nexus/current.txt")
+        if pointer.exists():
+            live = Path(pointer.read_text().strip())
+            if live.exists() and live.resolve() != Path(state["best"]).resolve():
+                print(f"[grind] adopting {live.name[:12]} (learned from Dueling Nexus games)", flush=True)
+                state["best"] = str(live)
         state["round"] += 1
         rnd = state["round"]
         problem = C.pick_problem(used_entries(seeds_file), t)
