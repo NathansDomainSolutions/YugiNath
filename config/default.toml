@@ -2,11 +2,11 @@
 # Every key not set here falls back to yuginath/config.py.
 
 [run]
-name = "blue-eyes"
+name = "toon"
 rounds = 3                       # each round: train, make candidates, score, maybe replace
 seed = 0
 champion = "decks/champion.ydk"  # best deck so far; overwritten when a candidate wins
-start_deck = "decks/start/BlueEyes_ygo-agent.ydk"
+start_deck = "decks/start/Toon_duelingnexus.ydk"
 history_dir = "decks/history"    # every accepted champion, kept in git
 results_dir = "results"          # per-round JSON + history.csv, kept in git
 runs_dir = "runs"                # checkpoints, duel logs, temp files: NOT in git
@@ -16,7 +16,7 @@ banlist = "banlists/lflist.conf"
 banlist_name = "2026.10 TCG"     # or "2026.10 OCG"
 
 [pool]
-file = "pools/blue_eyes.txt"
+file = "pools/toon.txt"
 
 [mutation]
 candidates = 8                   # variants per round

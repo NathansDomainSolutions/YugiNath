@@ -35,6 +35,21 @@ from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import PlainTextResponse  # noqa: E402
 
 from ygoinf import features as F  # noqa: E402
+
+# The model's card table size (train.num_embeddings). ygoinf hardcodes the old
+# 999-card table, so build its agent with ours.
+import ygoinf.jax_inf as _jax_inf  # noqa: E402
+from ygoai.rl.jax.agent import RNNAgent as _RNNAgent  # noqa: E402
+
+_NUM_EMBEDDINGS = int(os.environ.get("YUGINATH_NUM_EMBEDDINGS", "16384")) or None
+
+
+def _create_agent():
+    return _RNNAgent(num_layers=2, rnn_channels=512, use_history=True, rnn_type="lstm", num_channels=128,
+                     film=True, noam=True, version=2, embedding_shape=_NUM_EMBEDDINGS)
+
+
+_jax_inf.create_agent = _create_agent
 from ygoinf.models import (  # noqa: E402
     ActionPredict,
     DuelCreateResponse,
@@ -244,4 +259,12 @@ def duel_result(duel_id: str = PathParam(..., alias="duelId"), body: dict = Body
     winner = int(body.get("winner", -1))
     outcome = 1.0 if winner == 0 else -1.0 if winner == 1 else 0.0
     path = duel.rec.save(outcome)
+    try:  # card win/loss stats: cheap, and never allowed to break the result
+        from yuginath import cardstats
+        steps = [st["obs"]["cards_"] for st in duel.rec.steps]
+        if steps and outcome != 0:
+            mine, theirs = cardstats.cards_seen(np.stack(steps), cardstats.code_list(os.environ["CODE_LIST"]))
+            cardstats.record("duelingnexus", mine if outcome > 0 else theirs, theirs if outcome > 0 else mine)
+    except Exception as e:  # noqa: BLE001
+        print(f"[nexus] card stats skipped: {e}", flush=True)
     return {"saved": path is not None, "game": path.stem if path else None}

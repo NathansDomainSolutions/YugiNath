@@ -27,13 +27,27 @@ import jax.numpy as jnp  # noqa: E402
 import numpy as np  # noqa: E402
 import optax  # noqa: E402
 from ygoinf.features import init_rstate, sample_input  # noqa: E402
-from ygoinf.jax_inf import create_agent  # noqa: E402
+
+# The model's card table size (train.num_embeddings). ygoinf hardcodes the old
+# 999-card table, so build its agent with ours.
+import ygoinf.jax_inf as _jax_inf  # noqa: E402
+from ygoai.rl.jax.agent import RNNAgent as _RNNAgent  # noqa: E402
+
+_NUM_EMBEDDINGS = int(os.environ.get("YUGINATH_NUM_EMBEDDINGS", "16384")) or None
+
+
+def _create_agent():
+    return _RNNAgent(num_layers=2, rnn_channels=512, use_history=True, rnn_type="lstm", num_channels=128,
+                     film=True, noam=True, version=2, embedding_shape=_NUM_EMBEDDINGS)
+
+
+_jax_inf.create_agent = _create_agent
 
 OBS_KEYS = ("cards_", "global_", "actions_", "h_actions_")
 
 
 def load_params(path: str):
-    agent = create_agent()
+    agent = _create_agent()
     sample = jax.tree.map(lambda x: jnp.array([x]), sample_input())
     params = agent.init(jax.random.PRNGKey(0), sample, init_rstate())
     with open(path, "rb") as f:
@@ -75,7 +89,7 @@ def bucket(T: int) -> int:
 
 
 def make_loss(clip: float, vf_coef: float, ent_coef: float):
-    agent = create_agent()
+    agent = _create_agent()
 
     def unroll(params, obs):
         def step(rstate, o):

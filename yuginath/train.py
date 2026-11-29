@@ -38,9 +38,29 @@ class YgoAgentTrainer:
     def code_list(self) -> Path:
         path = Path(self.s["code_list_file"]).resolve()
         cards = sum(1 for line in path.read_text().splitlines() if line.strip())
-        if cards > MAX_CARDS:
-            raise ValueError(f"{path} lists {cards} cards; the model only has room for {MAX_CARDS}")
+        room = int(self.s.get("num_embeddings") or MAX_CARDS)
+        if cards > room:
+            raise ValueError(f"{path} lists {cards} cards; the model only has room for {room}")
         return path
+
+    def deck_args(self, deck_path: Path, out_dir: Path) -> list[str]:
+        """The training deck alone (self-play mirror), or against a pool of opponents.
+
+        With train.opponent_decks (a folder of .ydk files), every training game is
+        the champion against a random deck from that folder (itself included), in
+        a random seat: the bot learns to beat many decks, not just its mirror.
+        """
+        pool = self.s.get("opponent_decks")
+        if not pool:
+            return ["--deck", str(deck_path.resolve())]
+        decks = out_dir.resolve() / "decks"
+        decks.mkdir(parents=True, exist_ok=True)
+        for old in decks.glob("*.ydk"):
+            old.unlink()
+        for f in Path(pool).glob("*.ydk"):
+            (decks / f.name).write_bytes(f.read_bytes())
+        (decks / "Champion.ydk").write_bytes(Path(deck_path).read_bytes())
+        return ["--deck", str(decks), "--deck1", "Champion", "--deck2", "random"]
 
     def command(self, deck_path: Path, checkpoint: str | None, out_dir: Path, seed: int) -> list[str]:
         s = self.s
@@ -48,8 +68,9 @@ class YgoAgentTrainer:
         batch = int(s["local_num_envs"]) * int(s["num_steps"]) * int(s["num_actor_threads"]) * len(s["actor_device_ids"])
         cmd = [
             self.python, "-u", "cleanba.py",
-            "--deck", str(deck_path.resolve()),
+            *self.deck_args(deck_path, out_dir),
             "--code-list-file", str(self.code_list()),
+            *(["--num-embeddings", str(s["num_embeddings"])] if s.get("num_embeddings") else []),
             "--actor-device-ids", *map(str, s["actor_device_ids"]),
             "--learner-device-ids", *map(str, s["learner_device_ids"]),
             "--local-num-envs", str(s["local_num_envs"]),

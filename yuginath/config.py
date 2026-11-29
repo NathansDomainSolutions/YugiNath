@@ -8,11 +8,11 @@ from pathlib import Path
 
 DEFAULTS: dict = {
     "run": {
-        "name": "blue-eyes",
+        "name": "toon",
         "rounds": 1,
         "seed": 0,
         "champion": "decks/champion.ydk",  # current best deck, updated when a candidate wins
-        "start_deck": "decks/start/BlueEyes_ygo-agent.ydk",  # copied to `champion` if that file is missing
+        "start_deck": "decks/start/Toon_duelingnexus.ydk",  # copied to `champion` if that file is missing
         "repair_champion": True,  # make an illegal champion legal before round 1
         "history_dir": "decks/history",
         "results_dir": "results",
@@ -26,7 +26,7 @@ DEFAULTS: dict = {
         "extra_max": 15,
         "max_copies": 3,
     },
-    "pool": {"file": "pools/blue_eyes.txt"},
+    "pool": {"file": "pools/toon.txt"},
     "mutation": {"candidates": 8, "k_weights": [0.7, 0.2, 0.1], "extra_prob": 0.25},
     "scoring": {"halving_start_games": 50, "accept_games": 400, "accept_threshold": 0.55},
     "duel": {
@@ -39,14 +39,16 @@ DEFAULTS: dict = {
         # The model has 999 card slots; ygo-agent's own list now has 13,000+ cards,
         # which silently turns the model's output into NaN. Keep this list's order:
         # checkpoints depend on it.
-        "code_list_file": "pools/code_list.txt",
+        "code_list_file": "pools/code_list_tcg.txt",
+        "num_embeddings": 16384,
     },
     "train": {
         "backend": "ygo-agent",  # "ygo-agent" runs its cleanba.py PPO trainer; "none" skips training
         "ygo_agent_dir": "external/ygo-agent",
         "python": "external/venv/bin/python",
         "initial_checkpoint": "",
-        "code_list_file": "pools/code_list.txt",  # same list as [duel]; see there
+        "code_list_file": "pools/code_list_tcg.txt",  # same list as [duel]; see there
+        "num_embeddings": 16384,  # card slots in the model; pools/code_list_tcg.txt must fit
         "iterations": 50,  # PPO updates per round; ygo-agent's demo beats random play after ~50
         "local_num_envs": 16,
         "num_actor_threads": 2,

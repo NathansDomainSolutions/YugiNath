@@ -1,0 +1,112 @@
+# Deck-evolution pool for Toon: the archetype, YGOPRODeck staples and the deck's own cards,
+# TCG-released, in the model's vocabulary, not forbidden. Built by `python -m yuginath cards build`.
+# Format: <code> <main|extra>  # name
+1845204 main  # Instant Fusion
+2729965 main  # Hey, Space Trunade!
+2857636 extra  # Knightmare Phoenix
+4993187 extra  # W:P Fancy Ball
+5559570 extra  # Elfnote June Pride
+5832914 main  # Toon Briefcase
+6325660 main  # Dominus Spark
+6958551 main  # Shadow Toon
+6983839 extra  # Tornado Dragon
+7171149 main  # Toon Ancient Gear Golem
+7293697 main  # Perfect Toon World
+8264361 extra  # Dharc the Dark Charmer, Gloomy
+8267140 main  # Cosmic Cyclone
+8915275 main  # Evil Box
+10000080 main  # The Winged Dragon of Ra - Sphere Mode
+10045474 main  # Infinite Impermanence
+11074235 main  # Mana Dragon Zirnitron
+12580477 main  # Raigeki
+14532163 main  # Lightning Storm
+14558127 main  # Ash Blossom & Joyous Spring
+15259703 main  # Toon World
+15270885 main  # Toon Goblin Attack Force
+15693423 main  # Evenly Matched
+16392422 main  # Toon Masked Sorcerer
+21296502 main  # Toon Dark Magician
+21887175 extra  # Mekk-Knight Crusadia Avramax
+22850702 extra  # Chaos Angel
+23656668 extra  # Gravity Controller
+24299458 main  # Forbidden Droplet
+27204311 main  # Nibiru, the Primal Being
+27572350 extra  # Bystial Dis Pater
+27699122 main  # Toon Page-Flip
+28112535 main  # Toon Barrel Dragon
+28711704 main  # Toon Black Luster Soldier
+29301450 extra  # S:P Little Knight
+31733941 main  # Red-Eyes Toon Dragon
+31833038 extra  # Borreload Dragon
+32236916 main  # Rainbow Bridge Bifrost
+33453260 main  # Comic Hand
+33907039 main  # Piri Reis Map
+34298391 main  # Mind Scan
+34314989 main  # Dark-Eyes Illusionist Faceless Mage
+35261759 main  # Pot of Desires
+37520316 main  # Mind Control
+38342335 extra  # Knightmare Unicorn
+38369349 main  # Manga Ryu-Ran
+38814750 main  # PSY-Framegear Gamma
+40366667 main  # Dominus Impulse
+40605147 main  # Solemn Strike
+41420027 main  # Solemn Judgment
+42141493 main  # Mulcharmy Fuwalos
+42386471 main  # Toon Gemini Elf
+43175858 main  # Toon Kingdom
+43509019 main  # Toon Defense
+43898403 main  # Twin Twisters
+45536531 main  # Funny Dark Rabbit
+46772449 extra  # Evilswarm Exciton Knight
+48130397 main  # Super Polymerization
+49238328 main  # Pot of Extravagance
+53094821 main  # Toon Terror
+53129443 main  # Dark Hole
+53183600 main  # Blue-Eyes Toon Dragon
+54693926 main  # Dark Ruler No More
+55063751 main  # Gameciel, the Sea Turtle Kaiju
+55363218 main  # Cartoon Shade
+59383041 main  # Toon Alligator
+59438930 main  # Ghost Ogre & Snow Rabbit
+60303245 extra  # Salamangreat Almiraj
+61190918 main  # Toon Buster Blader
+62762898 main  # Parrot Dragon
+64116319 main  # Toon Harpie Lady
+64697431 main  # Hey, Trunade!
+65458948 main  # Toon Mermaid
+65741786 extra  # I:P Masquerena
+66236707 main  # Gordian Slicer
+67750322 main  # Skull Meister
+70368879 main  # Upstart Goblin
+70560957 main  # Toon Rollback
+71808988 extra  # Blue-Eyes Toon Ultimate Dragon
+72921536 main  # Animimicat
+73468603 main  # Set Rotation
+73628505 main  # Terraforming
+73642296 main  # Ghost Belle & Haunted Mansion
+73915051 main  # Scapegoat
+75452921 extra  # Knightmare Cerberus
+78114463 main  # Solemn Accusation
+78661338 main  # Fantastical Dragon Phantazmay
+79447365 main  # Toon Mask
+79875176 main  # Toon Cannon Soldier
+81439173 main  # Foolish Burial
+82385847 main  # Dinowrestler Pankratops
+83629030 main  # Toon Cyber Dragon
+84192580 main  # Mulcharmy Purulia
+84211599 main  # Pot of Prosperity
+84749824 main  # Solemn Warning
+85289965 extra  # Borrelsword Dragon
+86066372 extra  # Accesscode Talker
+88032456 main  # Mimicat
+89997728 main  # Toon Table of Contents
+90448279 extra  # Divine Arsenal AA-ZEUS - Sky Thunder
+90960358 main  # Toon Dark Magician Girl
+91500017 main  # Toon Bookmark
+91842653 main  # Toon Summoned Skull
+93039339 extra  # Super Starslayer TY-PHON - Sky Crisis
+94145021 main  # Droll & Lock Bird
+94259633 extra  # Relinquished Anima
+97268402 main  # Effect Veiler
+98462037 extra  # Sky Striker Ace - Azalea
+99674361 main  # World Legacy Succession

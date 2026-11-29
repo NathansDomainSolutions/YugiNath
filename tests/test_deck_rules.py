@@ -20,7 +20,7 @@ def tcg():
 class DeckFiles(unittest.TestCase):
     def test_ydk_round_trip(self):
         deck = read_ydk(ROOT / "decks/champion.ydk")
-        self.assertEqual((len(deck.main), len(deck.extra)), (40, 13))
+        self.assertEqual((len(deck.main), len(deck.extra)), (40, 15))  # the Toon deck
         with tempfile.TemporaryDirectory() as d:
             again = read_ydk(write_ydk(deck, Path(d) / "x.ydk"))
         self.assertEqual((again.main, again.extra, again.side), (deck.main, deck.extra, deck.side))
@@ -48,17 +48,24 @@ class DeckFiles(unittest.TestCase):
 
 
 class CardList(unittest.TestCase):
-    def test_covers_decks_and_pool_and_fits_the_model(self):
-        rows = [line.split() for line in (ROOT / "pools/code_list.txt").read_text().splitlines()]
-        codes = {int(r[0]) for r in rows}
-        self.assertEqual(len(codes), len(rows))
-        self.assertLessEqual(len(rows), 999)  # the model's card embedding table
+    def test_tcg_list_covers_decks_and_pools_and_fits_the_model(self):
+        rows = [line.split() for line in (ROOT / "pools/code_list_tcg.txt").read_text().splitlines() if line.strip()]
+        codes = [int(r[0]) for r in rows]
+        self.assertEqual(len(set(codes)), len(codes))
+        self.assertLessEqual(len(codes), 16384)  # train.num_embeddings
         needed = set(read_ydk(ROOT / "decks/champion.ydk").playing_counts())
         needed |= set(read_ydk(ROOT / "decks/start/BlueEyes_ygo-agent.ydk").playing_counts())
-        for line in (ROOT / "pools/blue_eyes.txt").read_text().splitlines():
-            if line.split() and line.split()[0].isdigit():
-                needed.add(int(line.split()[0]))
-        self.assertEqual(needed - codes, set())
+        for pool in ("pools/blue_eyes.txt", "pools/toon.txt"):
+            for line in (ROOT / pool).read_text().splitlines():
+                if line.split() and line.split()[0].isdigit():
+                    needed.add(int(line.split()[0]))
+        self.assertEqual(needed - set(codes), set())
+
+    def test_tcg_list_keeps_the_old_list_first(self):
+        # Checkpoints index cards by position: the old 864 must stay in front, in order.
+        old = [line.split()[0] for line in (ROOT / "pools/code_list.txt").read_text().splitlines() if line.strip()]
+        new = [line.split()[0] for line in (ROOT / "pools/code_list_tcg.txt").read_text().splitlines() if line.strip()]
+        self.assertEqual(new[: len(old)], old)
 
 
 class Banlists(unittest.TestCase):

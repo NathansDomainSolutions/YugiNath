@@ -301,6 +301,7 @@ def head_to_head(cfg: dict, deck: Path, new: str, old: str, games: int, seed: in
         python, "-u", "battle.py",
         "--deck", str(deck.resolve()),
         "--code-list-file", str(Path(t["code_list_file"]).resolve()),
+        *(["--num-embeddings", str(t["num_embeddings"])] if t.get("num_embeddings") else []),
         "--checkpoint1", str(Path(new).resolve()),
         "--checkpoint2", str(Path(old).resolve()),
         "--num-episodes", str(games),

@@ -9,6 +9,8 @@
   evaluate  play one deck against others and print a win-rate table
   community train the shared model with everyone else; no problem is trained twice
   nexus     play on Dueling Nexus and learn from every game there
+  cards     build the TCG card vocabulary and deck pools
+  grind     train round after round, keeping only rounds that beat the best model
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ import argparse
 import random
 from pathlib import Path
 
-from yuginath import community, nexus
+from yuginath import cards, cardstats, community, grind, nexus
 from yuginath.banlist import load_banlist
 from yuginath.config import load_config
 from yuginath.deck import read_ydk, write_ydk
@@ -73,10 +75,19 @@ def main(argv=None) -> int:
 
     community.add_parser(sub)
     nexus.add_parser(sub)
+    cards.add_parser(sub)
+    grind.add_parser(sub)
+    cardstats.add_parser(sub)
 
     a = p.parse_args(argv)
     if a.cmd == "community":
         return community.main(load_config(a.config), a)
+    if a.cmd == "cardstats":
+        return cardstats.main(load_config(a.config), a)
+    if a.cmd == "grind":
+        return grind.main(load_config(a.config), a)
+    if a.cmd == "cards":
+        return cards.main(load_config(a.config), a)
     if a.cmd == "nexus":
         return nexus.main(load_config(a.config), a)
     if a.cmd == "run":

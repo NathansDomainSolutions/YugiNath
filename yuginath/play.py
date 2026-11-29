@@ -81,6 +81,7 @@ def play(cfg: dict, deck: str, checkpoint: str | None, second: bool = False, see
     job = {
         "ygo_agent_dir": str(Path(cfg["duel"]["ygo_agent_dir"]).resolve()),
         "code_list_file": str(Path(cfg["duel"]["code_list_file"]).resolve()),
+        "num_embeddings": cfg["duel"].get("num_embeddings"),
         "deck": str(Path(deck).resolve()),
         "checkpoint": str(Path(checkpoint).resolve()),
         "ai_seat": 1 - seat,

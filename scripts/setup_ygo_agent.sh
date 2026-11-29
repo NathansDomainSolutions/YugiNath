@@ -59,6 +59,11 @@ sed -i 's/"ygopro-core 0.0.2", "edopro-core", /"ygopro-core 0.0.2", /' xmake.lua
 #   cards like face-down ones (id 0) instead.
 perl -0pi -e 's/    if code not in code_to_id:\n        raise ValueError\(f"Invalid code: \{code\}"\)\n/    if code not in code_to_id:\n        return 0  # unknown card: same as face-down\n/' ygoinf/ygoinf/features.py
 
+# - Newer engine (ygopro-core 2026-11) and its message formats, so 2025-26 cards
+#   (the Toon deck) work: see scripts/patches/ygo-agent-core2026.patch.
+git checkout -q -- xmake.lua repo ygoenv
+git apply "$OLDPWD/scripts/patches/ygo-agent-core2026.patch"
+
 SO_DIR=ygoenv/ygoenv/ygopro
 if [ "${ENGINE:-source}" = "prebuilt" ]; then
   PYTAG=$(python -c 'import sys; print(f"cp{sys.version_info[0]}{sys.version_info[1]}")')
@@ -100,6 +105,9 @@ fi
 # plain `make` also installs ygoinf (its HTTP inference server), which needs
 # tflite-runtime: that has no wheels for Python 3.12, and YugiNath doesn't use it.
 make assets script
+# Latest card scripts and database (the Makefile pins 2024 ones).
+(cd ../ygopro-scripts && git fetch -q origin && git checkout -q origin/master)
+for L in en-US:en zh-CN:zh; do wget -q "https://github.com/mycard/ygopro-database/raw/master/locales/${L%%:*}/cards.cdb" -O "assets/locale/${L##*:}/cards.cdb"; done
 pip install -e ygoenv
 pip install -e .
 

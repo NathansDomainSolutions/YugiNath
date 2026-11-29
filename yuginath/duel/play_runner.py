@@ -58,7 +58,7 @@ def main(job_path):
 
     # Load and compile before reset(): if you go first, reset() already waits for you.
     print("@ Loading the model...", flush=True)
-    agent = RNNAgent(**asdict(ModelArgs()))
+    agent = RNNAgent(**asdict(ModelArgs()), embedding_shape=job.get("num_embeddings"))
     sample = jax.tree.map(lambda x: jnp.array([x]), envs.observation_space.sample())
     params = jax.jit(agent.init)(jax.random.PRNGKey(0), sample, agent.init_rnn_state(1))
     with open(job["checkpoint"], "rb") as f:
