@@ -327,7 +327,11 @@
             ? { location: cardLocation(c), level: c.sumValue || 1, response: i }
             : { location: cardLocation(c), response: i }) };
         const r = (await predict(data)).response;
-        if (r !== -1) { selected.push(S.prev); picks.push(r); }
+        if (r !== -1) {
+          selected.push(S.prev); picks.push(r);
+          const c = m.cards[r] || {};
+          log("picked", ctrl(c.controller), locName(c.location), c.code || "?", "hint", Game.selectionHint || 0);
+        }
         if (r === -1 || selected.length >= m.max || selected.length >= m.cards.length) break;
       }
       selection(picks);
