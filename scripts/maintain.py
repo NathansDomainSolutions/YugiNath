@@ -62,7 +62,8 @@ def publish(run: str, push: bool) -> str:
     state = src / "grind.json"
     if state.exists():
         (dst / "best.txt").write_text(Path(json.loads(state.read_text())["best"]).name + "\n")
-    subprocess.run(["git", "add", str(dst)], check=True)
+    subprocess.run(["python3", "scripts/progress_chart.py"], capture_output=True)  # results/progress.svg
+    subprocess.run(["git", "add", str(dst), "results/progress.svg"], check=True)
     if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode == 0:
         return "no new results"
     kept = len((dst / "lineage.jsonl").read_text().splitlines()) if (dst / "lineage.jsonl").exists() else 0
@@ -70,7 +71,7 @@ def publish(run: str, push: bool) -> str:
     email = subprocess.run(["git", "log", "-1", "--format=%ae"], capture_output=True, text=True).stdout.strip()
     msg = f"{run} grind: {kept} models kept so far, best {best}\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
     subprocess.run(["git", "-c", "user.name=NathansDomainSolutions", "-c", f"user.email={email}",
-                    "commit", "-qm", msg, "--", str(dst)], check=True)
+                    "commit", "-qm", msg, "--", str(dst), "results/progress.svg"], check=True)
     if push:
         branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "@{u}"], capture_output=True,
                                 text=True).stdout.strip().split("/", 1)[-1] or "HEAD"
