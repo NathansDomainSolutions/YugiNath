@@ -101,13 +101,22 @@ class YgoAgentTrainer:
         # JAX grabs 75% of GPU memory up front by default; on a card the desktop
         # already uses, cuBLAS then fails with "No BLAS support for stream".
         env.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
-        env.setdefault("XLA_PYTHON_CLIENT_MEM_FRACTION", ".9")  # room for bigger minibatches
+        # Not .9: the second round ran out of memory building CUDA graphs. And no
+        # CUDA graphs at all: that's what failed.
+        env.setdefault("XLA_PYTHON_CLIENT_MEM_FRACTION", ".6")
+        env.setdefault("XLA_FLAGS", "--xla_gpu_enable_command_buffer=")
         if self.s.get("xla_device"):
             env["JAX_PLATFORMS"] = self.s["xla_device"]
         cmd = self.command(deck_path, checkpoint, out_dir, seed)
         print(f"[train] {' '.join(cmd)}", flush=True)
         start = time.time()
-        proc = subprocess.run(cmd, cwd=self.root / "scripts", env=env)
+        # cleanba hangs instead of exiting when the GPU runs out of memory; give
+        # up after a generous time limit so a long run moves on.
+        limit = int(self.s.get("timeout_s") or 0) or None
+        try:
+            proc = subprocess.run(cmd, cwd=self.root / "scripts", env=env, timeout=limit)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"cleanba.py took longer than {limit}s; stopped it") from None
         if proc.returncode != 0:
             raise RuntimeError(f"cleanba.py failed with exit code {proc.returncode}")
         new = sorted(set(out_dir.glob("*.flax_model")) - before, key=lambda p: p.stat().st_mtime)

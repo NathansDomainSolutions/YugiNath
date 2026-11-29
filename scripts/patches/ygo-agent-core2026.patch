@@ -73,10 +73,18 @@ index 7e8b3f4..f6b8422 100644
  
  /**
 diff --git a/ygoenv/ygoenv/ygopro/ygopro.h b/ygoenv/ygoenv/ygopro/ygopro.h
-index 28a8bbe..d18ccc1 100644
+index 28a8bbe..e207631 100644
 --- a/ygoenv/ygoenv/ygopro/ygopro.h
 +++ b/ygoenv/ygoenv/ygopro/ygopro.h
-@@ -33,6 +33,14 @@
+@@ -3,6 +3,7 @@
+ 
+ // clang-format off
+ #include <algorithm>
++#include <cstdlib>
+ #include <chrono>
+ #include <cstdint>
+ #include <cstdio>
+@@ -33,6 +34,14 @@
  #include "ygopro-core/duel.h"
  #include "ygopro-core/ocgapi.h"
  
@@ -91,7 +99,7 @@ index 28a8bbe..d18ccc1 100644
  // clang-format on
  
  namespace ygopro {
-@@ -163,6 +171,33 @@ parse_codes_from_opcodes(const std::vector<uint32_t> &opcodes) {
+@@ -163,6 +172,33 @@ parse_codes_from_opcodes(const std::vector<uint32_t> &opcodes) {
    return codes;
  }
  
@@ -125,7 +133,7 @@ index 28a8bbe..d18ccc1 100644
  static std::string msg_to_string(int msg) {
    switch (msg) {
    case MSG_RETRY:
-@@ -673,11 +708,15 @@ static const std::map<uint8_t, std::string> position2str = {
+@@ -673,11 +709,15 @@ static const std::map<uint8_t, std::string> position2str = {
      {POS_FACEDOWN, "face-down"},
      {POS_DEFENSE, "defense"},
  };
@@ -143,7 +151,7 @@ index 28a8bbe..d18ccc1 100644
  
  
  #define ATTRIBUTE_NONE 0x0 // token
-@@ -1242,7 +1281,7 @@ inline card_data db_query_card_data(const SQLite::Database &db, CardCode code) {
+@@ -1242,7 +1282,7 @@ inline card_data db_query_card_data(const SQLite::Database &db, CardCode code) {
    card.code = code;
    card.alias = query.getColumn("alias");
    uint64_t setcode = query.getColumn("setcode").getInt64();
@@ -152,7 +160,7 @@ index 28a8bbe..d18ccc1 100644
    card.type = query.getColumn("type");
    uint32_t level_ = query.getColumn("level");
    card.level = level_ & 0xff;
-@@ -1595,10 +1634,10 @@ public:
+@@ -1595,10 +1635,10 @@ public:
          "obs:h_actions_"_.Bind(
              Spec<uint8_t>({conf["n_history_actions"_], n_action_feats + 2})),
          "obs:mask_"_.Bind(Spec<uint8_t>({conf["max_cards"_] * 2, 14})),
@@ -167,7 +175,7 @@ index 28a8bbe..d18ccc1 100644
          "info:step_time"_.Bind(Spec<double>({2})),
          "info:deck"_.Bind(Spec<int>({2}))
        );
-@@ -1606,7 +1645,7 @@ public:
+@@ -1606,7 +1646,7 @@ public:
    template <typename Config>
    static decltype(auto) ActionSpec(const Config &conf) {
      return MakeDict(
@@ -176,7 +184,15 @@ index 28a8bbe..d18ccc1 100644
    }
  };
  
-@@ -1818,9 +1857,14 @@ public:
+@@ -1757,6 +1797,7 @@ protected:
+ public:
+   // step return
+   float ret_reward_ = 0;
++  bool ret_done_ = false;  // game over (a shaped reward is nonzero mid-game)
+   int ret_win_reason_ = 0;
+ 
+   YGOProEnvImpl();
+@@ -1818,9 +1859,14 @@ public:
      auto pduel = YGO_CreateDuel(seed);
      MDuel mduel{pduel, seed};
  
@@ -192,7 +208,49 @@ index 28a8bbe..d18ccc1 100644
        if (i == 0) {
          mduel.main_deck0 = main_deck;
          mduel.extra_deck0 = extra_deck;
-@@ -2871,7 +2915,9 @@ private:
+@@ -1975,6 +2021,7 @@ public:
+     next();
+ 
+     ret_reward_ = 0;
++    ret_done_ = false;
+     ret_win_reason_ = 0;
+   }
+ 
+@@ -2221,6 +2268,10 @@ public:
+     update_history_actions(to_play_, legal_actions_[idx]);
+ 
+     PlayerId player = to_play_;
++    // YugiNath: optional small reward for LP swings (damage dealt, LP lead),
++    // from YGOENV_LP_SHAPING (e.g. 0.1; unset = off, the original rewards).
++    static const float lp_shaping = std::getenv("YGOENV_LP_SHAPING") ? std::atof(std::getenv("YGOENV_LP_SHAPING")) : 0.0f;
++    const float lp_gap_before = float(lp_[player]) - float(lp_[1 - player]);
+ 
+     if (verbose_) {
+       show_decision(idx);
+@@ -2320,7 +2371,13 @@ public:
+     // if (step_time_count_ % 3000 == 0) {
+     //   fmt::println("Step time: {:.3f}", step_time_ * 1000);
+     // }
++    if (lp_shaping != 0.0f) {
++      float lp_gap_after = float(lp_[player]) - float(lp_[1 - player]);
++      // Capped so the final win/loss reward always dominates.
++      reward += std::clamp(lp_shaping * (lp_gap_after - lp_gap_before) / 8000.0f, -lp_shaping, lp_shaping);
++    }
+     ret_reward_ = reward;
++    ret_done_ = done_;
+     ret_win_reason_ = reason;
+   }
+ 
+@@ -2337,7 +2394,7 @@ public:
+     state["info:to_play"_] = int(to_play_);
+     state["info:is_selfplay"_] = int(play_mode_ == kSelfPlay);
+     state["info:win_reason"_] = win_reason;
+-    if (reward != 0.0) {
++    if (ret_done_) {
+       state["info:step_time"_][0] = 0;
+       state["info:step_time"_][1] = 0;
+       state["info:deck"_][0] = deck_names_ids_[deck_name_[0]];
+@@ -2871,7 +2928,9 @@ private:
      std::mt19937 rnd(seed);
      // return create_duel(rnd());
      duel* pduel = new duel();
@@ -203,7 +261,7 @@ index 28a8bbe..d18ccc1 100644
      return (intptr_t)pduel;
    }
  
-@@ -2965,8 +3011,8 @@ private:
+@@ -2965,8 +3024,8 @@ private:
  
    std::tuple<std::vector<CardCode>, std::vector<CardCode>, std::string>
    load_deck(
@@ -214,7 +272,7 @@ index 28a8bbe..d18ccc1 100644
  
      if (deck_name == "random") {
        // generate random deck name
-@@ -3702,6 +3748,10 @@ private:
+@@ -3702,6 +3761,10 @@ private:
        }
        dp_ += 6;
        // TODO(3): implement output
@@ -225,7 +283,7 @@ index 28a8bbe..d18ccc1 100644
      } else if (msg_ == MSG_CARD_TARGET) {
        if (!verbose_) {
          dp_ = dl_;
-@@ -3734,6 +3784,7 @@ private:
+@@ -3734,6 +3797,7 @@ private:
        }
      } else if (msg_ == MSG_CONFIRM_CARDS) {
        auto player = read_u8();
@@ -233,7 +291,7 @@ index 28a8bbe..d18ccc1 100644
        auto size = read_u8();
        std::vector<Card> cards;
        for (int i = 0; i < size; ++i) {
-@@ -4576,8 +4627,13 @@ private:
+@@ -4576,8 +4640,13 @@ private:
        std::vector<std::vector<int>> card_levels;
        for (int i = 0; i < select_size; ++i) {
          std::vector<int> levels;
@@ -247,7 +305,7 @@ index 28a8bbe..d18ccc1 100644
          if (level1 > 0) {
            levels.push_back(level1);
          }
-@@ -4608,7 +4664,8 @@ private:
+@@ -4608,7 +4677,8 @@ private:
        auto player = read_u8();
        auto size = read_u8();
        auto spe_count = read_u8();
@@ -257,7 +315,7 @@ index 28a8bbe..d18ccc1 100644
        dp_ += 8;
        // auto hint_timing = read_u32();
        // auto other_timing = read_u32();
-@@ -4618,6 +4675,7 @@ private:
+@@ -4618,6 +4688,7 @@ private:
        std::vector<std::string> specs;
        for (int i = 0; i < size; ++i) {
          auto flag = read_u8();
@@ -265,7 +323,7 @@ index 28a8bbe..d18ccc1 100644
          CardCode code = read_u32();
          codes.push_back(code);
          PlayerId c = read_u8();
-@@ -5170,7 +5228,31 @@ private:
+@@ -5170,7 +5241,31 @@ private:
          opcodes.push_back(read_u32());
        }
  
@@ -298,7 +356,7 @@ index 28a8bbe..d18ccc1 100644
  
        if (verbose_) {
          auto& pl = players_[player];
-@@ -5229,9 +5311,11 @@ private:
+@@ -5229,9 +5324,11 @@ private:
        show_deck(0);
        show_deck(1);
        show_buffer();
@@ -312,3 +370,12 @@ index 28a8bbe..d18ccc1 100644
      }
    }
  
+@@ -5370,7 +5467,7 @@ public:
+       fmt::println("Env {} timeout, new env created", env_id_);
+     } else {
+       auto& env_impl = env_impls_[idx];
+-      done_ = env_impl.ret_reward_ != 0;
++      done_ = env_impl.ret_done_;
+       State state = Allocate();
+       env_impl.WriteState(state);
+     }

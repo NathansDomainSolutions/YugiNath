@@ -22,6 +22,7 @@ the next duel with it. Everything is logged to runs/<name>/grind.csv.
 from __future__ import annotations
 
 import csv
+import os
 import json
 import shutil
 import time
@@ -80,11 +81,19 @@ def grind(cfg: dict, a) -> int:
         print(f"\n[grind] round {rnd}: seed {problem.seed}, from best {Path(state['best']).name[:12]}", flush=True)
         t0 = time.time()
         out = base / "rounds" / f"r{rnd:04d}"
+        # Small reward for LP swings early on, fading to none: it helps a young
+        # model find damage, and fades so it ends up playing purely to win.
+        shaping = max(0.0, a.lp_shaping * (1 - (rnd - 1) / a.shaping_rounds)) if a.shaping_rounds else 0.0
+        if shaping > 0:
+            os.environ["YGOENV_LP_SHAPING"] = f"{shaping:.4f}"
+            print(f"[grind] LP-swing reward {shaping:.3f}", flush=True)
         try:
             cand = trainer.train(deck, state["best"], out, problem.seed)
         except RuntimeError as e:
+            os.environ.pop("YGOENV_LP_SHAPING", None)
             print(f"[grind] training failed: {e}; trying a new problem", flush=True)
             continue
+        os.environ.pop("YGOENV_LP_SHAPING", None)  # judging games use the true reward
         train_s = time.time() - t0
         ev = C.head_to_head(cfg, deck, cand, state["best"], a.eval_games, problem.seed % 1_000_000)
         accepted = ev["win_rate"] >= C.MIN_WIN_RATE
@@ -119,6 +128,8 @@ def add_parser(sub) -> None:
     g = sub.add_parser("grind", help="train round after round, keeping only rounds that beat the best model")
     g.add_argument("--rounds", type=int, default=0, help="stop after this many rounds (0: until Ctrl+C)")
     g.add_argument("--eval-games", type=int, default=256)
+    g.add_argument("--lp-shaping", type=float, default=0.1, help="LP-swing reward at round 1")
+    g.add_argument("--shaping-rounds", type=int, default=30, help="rounds over which it fades to 0")
     g.add_argument("--progress-every", type=int, default=3, help="measure against the starting model every N rounds")
 
 
