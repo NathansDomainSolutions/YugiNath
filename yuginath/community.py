@@ -133,6 +133,11 @@ def problem_id(deck: str, seed: int) -> str:
     return "p-" + hashlib.sha256(f"{deck}:{seed}".encode()).hexdigest()[:12]
 
 
+def nexus_id(games: list[str]) -> str:
+    """Id of a contribution learned from recorded Dueling Nexus games."""
+    return "n-" + hashlib.sha256(",".join(sorted(games)).encode()).hexdigest()[:12]
+
+
 def validate(entries: list[dict], base_count: int = 0) -> list[str]:
     """Every rule a ledger must follow. Returns the broken ones (empty means valid).
 
@@ -140,7 +145,7 @@ def validate(entries: list[dict], base_count: int = 0) -> list[str]:
     new, and those must also continue from the last accepted model.
     """
     errors = []
-    seen_ids, seen_seeds, seen_models = set(), set(), set()
+    seen_ids, seen_seeds, seen_models, seen_games = set(), set(), set(), set()
     ranges_so_far: list[tuple[int, int]] = []
     prev_model = None
     for i, e in enumerate(entries):
@@ -152,7 +157,21 @@ def validate(entries: list[dict], base_count: int = 0) -> list[str]:
             continue
         if e["n"] != i + 1:
             errors.append(f"{where}: n is {e['n']}, expected {i + 1} (append only, no gaps)")
-        if e["id"] != problem_id(e["deck"], e["seed"]):
+        nexus = e.get("kind") == "nexus"
+        if nexus:
+            # Learned from games the bot played on Dueling Nexus: the problem is
+            # those games, and each one may be learned from only once.
+            games = e.get("games")
+            if not isinstance(games, list) or not games or not all(isinstance(g, str) and SHA256.match(g) for g in games):
+                errors.append(f"{where}: games must be a list of game sha256s")
+                games = []
+            elif e["id"] != nexus_id(games):
+                errors.append(f"{where}: id does not match its games")
+            for g in games:
+                if g in seen_games:
+                    errors.append(f"{where}: game {g[:12]} was already learned from")
+            seen_games.update(games)
+        elif e["id"] != problem_id(e["deck"], e["seed"]):
             errors.append(f"{where}: id does not match its deck and seed")
         if not SHA256.match(e["model"]):
             errors.append(f"{where}: model is not a sha256")
@@ -163,11 +182,11 @@ def validate(entries: list[dict], base_count: int = 0) -> list[str]:
         # The rule: never the same problem twice.
         if e["id"] in seen_ids:
             errors.append(f"{where}: problem {e['id']} was already trained")
-        if e["seed"] in seen_seeds:
+        if not nexus and e["seed"] in seen_seeds:
             errors.append(f"{where}: seed {e['seed']} was already trained")
         try:
             mine = [(int(lo), int(hi)) for lo, hi in e["seed_ranges"]]
-            if not mine or any(lo >= hi for lo, hi in mine):
+            if (not mine and not nexus) or any(lo >= hi for lo, hi in mine):
                 raise ValueError
         except (TypeError, ValueError):
             errors.append(f"{where}: seed_ranges must be a list of [lo, hi) pairs")
@@ -193,7 +212,8 @@ def validate(entries: list[dict], base_count: int = 0) -> list[str]:
         elif i > 0 and ev["win_rate"] < MIN_WIN_RATE:
             errors.append(f"{where}: won only {ev['win_rate']:.1%} against the model it started from")
         seen_ids.add(e["id"])
-        seen_seeds.add(e["seed"])
+        if not nexus:
+            seen_seeds.add(e["seed"])
         seen_models.add(e["model"])
         ranges_so_far += mine
         prev_model = e["model"]
@@ -433,11 +453,16 @@ def submit(repo: str, entry: dict, model: Path, name: str | None) -> int:
        "-f", f"message=Community training {entry['id']} by {entry['contributor']}",
        "-f", f"content={base64.b64encode(new_text.encode()).decode()}",
        "-f", f"branch={head}", "-f", f"sha={on_fork['sha']}")
+    if entry.get("kind") == "nexus":
+        what = (f"- learned from {len(entry['games'])} Dueling Nexus games "
+                f"({entry['record']['won']} won, {entry['record']['lost']} lost), {entry['timesteps']:,} decisions\n")
+    else:
+        what = f"- {entry['iterations']} PPO updates, {entry['timesteps']:,} steps, seed {entry['seed']}\n"
     body = (
         f"Community training contribution **{entry['id']}**\n\n"
         f"- trained by: {entry['contributor']}\n"
         f"- started from model `{entry['base_model'][:12]}`, made `{entry['model'][:12]}`\n"
-        f"- {entry['iterations']} PPO updates, {entry['timesteps']:,} steps, seed {entry['seed']}\n"
+        + what +
         f"- won **{entry['eval']['win_rate']:.1%}** of {entry['eval']['games']} games against the model it started from\n"
         f"- model: {entry['model_url']}\n\n"
         "The ledger check confirms this problem was never trained before.\n"

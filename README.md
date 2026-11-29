@@ -120,6 +120,63 @@ first, and prints a win-rate table with 95% confidence intervals. Without
 
 Defaults for anything not set live in `yuginath/config.py`.
 
+## Play it on Dueling Nexus
+
+The bot can play on [Dueling Nexus](https://duelingnexus.com) from its own account,
+in private rooms with you or against Dueling Nexus's built-in bot, and it learns from
+every game it plays there.
+
+**How it works:** a userscript runs in the bot account's duel tab. Whenever the duel
+asks for a decision, it reads the board from Dueling Nexus's own client, asks the
+YugiNath server on your computer for a move, and answers through Dueling Nexus's own
+connection. The login never leaves the page. The server records each decision, and when
+the game ends the bridge reports who won.
+
+**Set up once:**
+
+1. Make a separate Dueling Nexus account for the bot, and import `decks/champion.ydk`
+   into it (My Decks → Import from → YDKE URL, or Upload YDK).
+2. Use a separate browser or browser profile for the bot, so the script never plays
+   for you. Install [Violentmonkey](https://violentmonkey.github.io/) there, then open
+   [`nexus/yuginath-nexus.user.js`](nexus/yuginath-nexus.user.js) (Raw) to install it.
+   Log in to the bot's account in that profile.
+3. Start the bot server and its learner (port 3001 must be free, so stop any old
+   `play_neos.sh` first):
+
+   ```bash
+   scripts/nexus_bot.sh
+   ```
+
+**Play it:** in the bot's browser, host a game: Duel Zone → Custom game, set
+Visibility to **Private game**, Create game. In the duel tab, click the
+**YugiNath: OFF** button (bottom right) once to switch it on; that browser remembers
+it. Enter the duel, pick the deck, Ready. Send yourself the game's link
+(`duelingnexus.com/duel/NA-...`) and join from your own browser. For practice without
+you, use Bot duel instead of Custom game: it plays Dueling Nexus's bot, Nyx.
+
+**Learning:** after every 3 finished games, `scripts/nexus_bot.sh` trains on them
+with PPO, then plays the result against the old model for 256 games. It keeps the new
+model only if it wins at least half, and the next duel uses it. Each game is learned
+from once, then marked used, so no game is trained twice. Kept models are written to
+`runs/nexus/lineage.jsonl`; `nexus learn --submit` also opens a community pull
+request, which the ledger check accepts once no Dueling Nexus game repeats.
+
+```bash
+python3 -m yuginath nexus games    # every recorded game, won or lost, learned from or not
+```
+
+Things to know:
+
+- Keep it to private rooms and bot duels. Dueling Nexus doesn't offer bots, so in
+  matchmaking it would be playing people who don't know. The account could be banned.
+- The model knows the 864 cards in `pools/code_list.txt`. It treats any other card it
+  sees like a face-down one, so it plays on but understands less.
+- Animations are switched off in the bot's tab, so it doesn't freeze when the tab is
+  out of sight.
+- A few rare prompts the model can't answer yet (announcing a card, some multi-zone
+  picks) get a safe default answer. `window.YugiNath.status()` in the tab's console
+  shows how often that happens.
+
 ## Play it in a private room
 
 You can duel the bot in a private room in [Neos](https://github.com/DarkNeos/neos-ts),
@@ -157,7 +214,7 @@ Shiranui, SinfulSnake, SnakeEyeAlter, SnakeEyeFire, SnakeEyeTear and Voiceless.
 
 Why a local build: Neos removed AI assist from neos.moecube.com in May 2026
 (neos-ts `dcc8cd4`), so the script builds the version just before that (`02c8b4b8`)
-and points it at your own bot. Dueling Nexus has no way to plug in an outside bot.
+and points it at your own bot. For Dueling Nexus, see the section above.
 
 ## Train the bot yourself
 
@@ -265,7 +322,7 @@ project.
 
 ## What's tested and what isn't
 
-- **Tested here:** `python3 -m pytest` runs 35 tests. They cover:
+- **Tested here:** `python3 -m pytest` runs 39 tests. They cover:
   - deck files, banlist parsing and deck rules, and the card list
   - 500 random mutations, all checked legal
   - successive halving and seat-balanced scoring
@@ -274,6 +331,7 @@ project.
   - the `play` output filter
   - the community ledger: seeds match what cleanba.py really plays, reused or overlapping
     seeds are rejected, history can't be edited, and the model only moves forward
+  - Dueling Nexus ledger entries: a recorded game can't be learned from twice
 - **Run on a real machine** (Arch Linux, Python 3.12, RTX 4070, 2026-11-28):
   setup, `config/smoke.toml`, `config/blitz.toml` training and `play`. Also
   `community contribute --submit` end to end: it trained on a fresh problem, won 66.4%
@@ -281,6 +339,11 @@ project.
   ledger check. The head-to-head is sane: a model against itself scores 50.8%.
   `scripts/play_neos.sh`: Neos builds and loads, the bot server answers, and the MyCard
   login redirects back to it.
+- **Dueling Nexus, run for real (2026-11-29):** the bridge played full duels against
+  Nyx from the bot's account, with every decision made by the model and no fallbacks. A
+  game was recorded (46 decisions), `nexus learn` trained on it, the replay matched the
+  model's own recorded choices (KL 0.0002 before training), and the result was kept at
+  50.8% over 128 games. Not run yet: a duel against a person in a private room.
 - **Not run yet:** the full `config/default.toml` run (3 rounds of 50 PPO updates
   and about 2,000 duels each), and a full Neos duel against the bot (it needs a MyCard
   account).

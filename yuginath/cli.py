@@ -8,6 +8,7 @@
   mutate    write N legal card-swap variants of a deck
   evaluate  play one deck against others and print a win-rate table
   community train the shared model with everyone else; no problem is trained twice
+  nexus     play on Dueling Nexus and learn from every game there
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import argparse
 import random
 from pathlib import Path
 
-from yuginath import community
+from yuginath import community, nexus
 from yuginath.banlist import load_banlist
 from yuginath.config import load_config
 from yuginath.deck import read_ydk, write_ydk
@@ -71,10 +72,13 @@ def main(argv=None) -> int:
     e.add_argument("--checkpoint", help="player checkpoint (.flax_model); random moves if omitted")
 
     community.add_parser(sub)
+    nexus.add_parser(sub)
 
     a = p.parse_args(argv)
     if a.cmd == "community":
         return community.main(load_config(a.config), a)
+    if a.cmd == "nexus":
+        return nexus.main(load_config(a.config), a)
     if a.cmd == "run":
         run(a.config, a.rounds)
         return 0
