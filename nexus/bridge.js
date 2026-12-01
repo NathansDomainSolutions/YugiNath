@@ -389,6 +389,17 @@
 
   async function decide(type, m) {
     if (!S.enabled) return S.original[type] && S.original[type](m);
+    S.lastAsk = { type, m, at: Date.now() };
+    if (S.retry && S.retry.type === type) {
+      // The server rejected our last answer to this kind of prompt and asked again:
+      // don't let the model repeat it. 1st retry: the always-legal fallback; after
+      // that, cancel if allowed.
+      const n = S.retry.count;
+      S.retry = null;
+      log(type, "answering a retried prompt with", n <= 1 ? "fallback" : "cancel");
+      try { if (n <= 1) FALLBACK[type](m); else respond(-1); } catch (e) { log(type, "retry answer failed", String(e)); }
+      return;
+    }
     try {
       if (!DECIDE[type]) throw new Error("not supported by the model");
       await DECIDE[type](m);
@@ -449,6 +460,20 @@
           reportResult(m.player);
           S.newDuelPending = true;
           S.inDuel = false;
+        }
+        // GameRetry = "an invalid action occurred on the server": our last answer was
+        // illegal. DN only shows an alert, and if nothing answers again the duel
+        // freezes (2026-11-30, Unchained game). Re-answer the same prompt safely; if
+        // the server re-sends the prompt first, decide() sees S.retry and does it.
+        if (m.type === "GameRetry" && S.lastAsk) {
+          const ask = S.lastAsk;
+          S.retries = (S.retries || 0) + 1;
+          S.retry = { type: ask.type, count: (S.retry && S.retry.type === ask.type ? S.retry.count : 0) + 1 };
+          log("server rejected our", ask.type, "answer (retry", S.retry.count + ")");
+          setTimeout(() => {
+            if (S.lastAsk === ask && S.retry) decide(ask.type, ask.m);  // no new prompt came: answer the old one again
+            try { Game.hideAlertWindow && Game.hideAlertWindow(); } catch (e) { /* cosmetic only */ }
+          }, 1500);
         }
         if (m.type === "RequestRpsMove" && !m.alreadySelected) setTimeout(() => Game.sendRpsMove(1 + Math.floor(Math.random() * 3)), 300);
         if (m.type === "RequestStartingPlayer") setTimeout(() => Game.sendStartingPlayer(true), 300);
