@@ -31,6 +31,8 @@ if __name__ == "__main__":
         """Use six candidates and four temperature-0.5 rollouts per candidate."""
         search_chains: bool = False
         """Also search at chain response prompts."""
+        search_targets: str = ""
+        """Collect teacher targets from both seats in a new output directory."""
         search_budget: float = 1.5
         """Wall-clock seconds per decision, including policy inference."""
 

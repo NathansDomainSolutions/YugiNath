@@ -97,6 +97,15 @@ def run_search_battle(args, create_agent):
         return _play_games(args, seeds, decks, engine_options, agent, predict, worker, budget)
 
 
+def _save_targets(directory, index, examples):
+    if not examples:
+        return
+    obs, states, targets = zip(*examples)
+    arrays = {key: np.concatenate([row[key] for row in obs]) for key in obs[0] if obs[0][key] is not None}
+    arrays.update({f"carry_{i}": np.stack([state[i] for state in states]) for i in range(len(states[0]))})
+    np.savez_compressed(directory / f"game-{index:04d}.npz", targets=np.stack(targets), **arrays)
+
+
 def _play_games(args, seeds, decks, engine_options, agent, predict, worker, budget):
     seats = [{"games": 0, "wins": 0, "draws": 0} for _ in range(2)]
     # Index 0 is plain greedy, 1 is the seat assigned search.
@@ -106,17 +115,24 @@ def _play_games(args, seeds, decks, engine_options, agent, predict, worker, budg
     outcomes = Counter()
     errors = Counter()
     changed = 0
+    output = getattr(args, "search_targets", "")
+    target_dir = Path(output) if output else None
+    if target_dir is not None:
+        target_dir.mkdir(parents=True)
+    target_count = 0
 
     for game_index, seed in enumerate(seeds):
+        examples = []
         search_seat = (game_index + int(args.reverse)) % 2
         duel = new_from_history(seed, decks, (), **engine_options)
         try:
             states = [jax.tree.map(lambda x: x[0], agent.init_rnn_state(1)) for _ in range(2)]
             while not duel.done:
                 actor = duel.to_play
-                searching = actor == search_seat
+                searching = target_dir is not None or actor == search_seat
                 start = monotonic()
-                state = jax.tree.map(lambda x: x[None], states[actor])
+                previous_state = states[actor]
+                state = jax.tree.map(lambda x: x[None], previous_state)
                 state, probs, _ = predict(duel.obs, state)
                 states[actor] = jax.tree.map(lambda x: x[0], state)
                 priors = probs[0, :duel.num_options]
@@ -130,6 +146,10 @@ def _play_games(args, seeds, decks, engine_options, agent, predict, worker, budg
                         duel, priors, states, budget_s=max(0.0, budget - (monotonic() - start))
                     )
                 elapsed = monotonic() - start
+                if target_dir is not None and status == "searched":
+                    target = np.zeros_like(probs[0])
+                    target[action] = 1.0
+                    examples.append((duel.obs, previous_state, target))
                 decision_seconds[searching] += elapsed
                 decision_count[searching] += 1
                 if searching and status != "skipped":
@@ -146,9 +166,16 @@ def _play_games(args, seeds, decks, engine_options, agent, predict, worker, budg
             result["draws"] += int(duel.winner is None)
         finally:
             duel.close()
+        if target_dir is not None:
+            _save_targets(target_dir, game_index, examples)
+            target_count += len(examples)
         if args.verbose or game_index == 0 or (game_index + 1) % 8 == 0:
             print(f"Completed {game_index + 1}/{args.num_episodes} games, wins={[s['wins'] for s in seats]}, "
                   f"search attempts={dict(outcomes)}", flush=True)
+
+    if target_dir is not None:
+        print(f"Collected {target_count} teacher decisions over {args.num_episodes} self-play games", flush=True)
+        return {"games": args.num_episodes, "targets": target_count}
 
     wins = sum(s["wins"] for s in seats)
     draws = sum(s["draws"] for s in seats)

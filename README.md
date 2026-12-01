@@ -426,3 +426,26 @@ scripts. Add these flags cumulatively to compare each change.
 Each run reports win counts, the Wilson interval, decision latency, and
 fallback counts. The default decision budget is 1.5 seconds. The
 `--search-budget` override is available for offline timing experiments.
+
+### Offline expert iteration
+
+Pass `--search-targets /path/to/new-directory` to the tracked battle script
+to play search on both seats and save successful teacher decisions. Each
+completed game stores observations, pre-decision recurrent carries, and
+one-hot distributions over the search-selected actions. For the prototype,
+use `--search-next-turn --num-episodes 12 --seed 918276`.
+
+With the same card-text table and model settings as the teacher, run:
+
+```bash
+YGO_CARD_TEXT="$PWD/pools/card_text_tcg.npy" JAX_PLATFORMS=cpu \
+  external/venv/bin/python -m yuginath.search_distill \
+  BASE.flax_model /path/to/targets STUDENT.flax_model
+```
+
+The distillation loss is cross-entropy against the teacher targets. The
+optimizer updates only the policy head, which lets the student reuse the
+saved carries because its encoder and LSTM weights match the teacher's.
+The 12-game Sky Striker batch produced 374 targets. After three epochs,
+the student went 130–126 (50.8%, 95% CI 44.7%–56.8%) against checkpoint
+`c09373461670…` over 256 held-out games with greedy play on both seats.
