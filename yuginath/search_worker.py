@@ -39,6 +39,7 @@ class SearchWorker:
         self.conn = None
         self.ready = False
         self.init_error = None
+        self.late_since = None
 
     def _start(self):
         ctx = get_context("spawn")
@@ -73,6 +74,7 @@ class SearchWorker:
                 self.proc.join(timeout=2.0)
         self.proc = None
         self.ready = False
+        self.late_since = None
 
     def __enter__(self):
         # Initial warmup is outside gameplay and its latency accounting.
@@ -103,6 +105,15 @@ class SearchWorker:
                 return greedy, f"error: {self.init_error or 'replacement worker warming up'}"
             if monotonic() >= deadline:
                 return greedy, "timeout"
+            if self.late_since is not None:
+                if not self.conn.poll(0):
+                    if monotonic() - self.late_since >= 5.0:
+                        self._stop()
+                    return greedy, "timeout"
+                late_result = self.conn.recv()
+                self.late_since = None
+                if isinstance(late_result, str):
+                    raise RuntimeError(late_result)
             self.conn.send((duel.snapshot(), priors, states, deadline))
             if self.conn.poll(max(0.0, deadline - monotonic())):
                 result = self.conn.recv()
@@ -110,7 +121,10 @@ class SearchWorker:
                     raise RuntimeError(result)
                 if monotonic() <= deadline:
                     return result
-            self._stop()
+            else:
+                # Let cooperative cancellation finish without recompiling the
+                # policy. The next decision discards this late response.
+                self.late_since = monotonic()
             return greedy, "timeout"
         except Exception as exc:
             self._stop()
