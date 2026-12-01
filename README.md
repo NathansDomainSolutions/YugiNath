@@ -449,3 +449,30 @@ saved carries because its encoder and LSTM weights match the teacher's.
 The 12-game Sky Striker batch produced 374 targets. After three epochs,
 the student went 130–126 (50.8%, 95% CI 44.7%–56.8%) against checkpoint
 `c09373461670…` over 256 held-out games with greedy play on both seats.
+
+### Sky Striker follow-up results
+
+CPU mirror matches used checkpoint `c09373461670…`, seed 20261130, and
+the same 1.5 s budget. Decision time includes policy and search inference,
+excluding the engine step that applies the chosen move.
+
+| Variant | Wins / games | Win rate (95% Wilson CI) | Mean ms / decision (both seats) | Mean ms / eligible search |
+|---|---:|---:|---:|---:|
+| Original look-ahead | 560 / 1,024 | 54.7% (51.6%–57.7%) | 13.37 | 102.15 |
+| Next turn | 226 / 256 | 88.3% (83.8%–91.7%) | 51.73 | 487.53 |
+
+Both completed runs logged zero fallbacks. Next-turn search cleared the
+52% lower-bound gate for expert iteration. These are perfect-information
+offline results. The student did not show a measurable advantage.
+
+The stochastic and chain comparisons were interrupted for shutdown. Their
+partial logs are under `runs/search-followup/`. Restart from the original
+seeds because the evaluator aggregates final timing counters in memory:
+
+```bash
+cd /home/carrie/Projects/YugiNath
+mv runs/search-followup/stochastic.log runs/search-followup/stochastic-partial.log
+mv runs/search-followup/chains.log runs/search-followup/chains-partial.log
+bash runs/search-followup/run.sh stochastic 6-7 256 --search-next-turn --search-stochastic
+bash runs/search-followup/run.sh chains 2-3 256 --search-next-turn --search-stochastic --search-chains
+```
