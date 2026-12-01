@@ -1,6 +1,6 @@
 # Sky Striker (decks/skystriker.ydk, DN deck "YugiNath Sky Striker"): the user's main deck again
-# from 2026-11-30, trained from the best card-text model so far (64282b8d489f, Unchained
-# round 1). config/skystriker.toml is the older Sky Striker run (best 1e836e15).
+# from 2026-11-30, trained from the old Sky Striker best 1e836e15 (beat the newer 64282b8d489f
+# 79.3% on this deck). config/skystriker.toml is the older Sky Striker run it came from.
 #   python3 -m yuginath --config config/striker.toml grind
 
 [run]
@@ -13,14 +13,14 @@ runs_dir = "runs"
 file = "pools/toon.txt"
 
 [train]
-iterations = 150                   # about 5M steps per round (150 x 128 envs x 128 steps x 2 threads)
-local_num_envs = 128               # bf16 halves activation memory; 128 OOMed in f32 (2026-11-30)
+iterations = 300                   # about 5M steps per round (300 x 64 envs x 128 steps x 2 threads)
+local_num_envs = 64                # bf16+128 envs stalled (no progress in 7 min, 2026-11-30); f32 64 is proven ~4.6k SPS
 num_actor_threads = 2
 num_minibatches = 32
 learning_rate = 3e-4
 eval_episodes = 128
 timeout_s = 3600
-opponent_decks = "runs/skystriker/decks"   # Toon pool minus 10 of the 11 RoLaD copies (user, 2026-11-28)
-initial_checkpoint = "runs/community/models/64282b8d489f83f8aed21b0d58a0b0993974a5b052fbf89e95187a87d508ed73.flax_model"   # best model 2026-11-30 (Unchained round 1, 88.7%)
+opponent_decks = "runs/meta/decks"   # 34 pool decks + 6 copies each of the 6 meta decks the friend plays (2026-11-30)
+initial_checkpoint = "runs/community/models/1e836e1532863d77bf4507558a8483373bda5db2c329c7c4258f37d3a77cc810.flax_model"   # old Sky Striker best: beat 64282b8d489f 79.3% on Sky Striker (256 games, 2026-11-30)
 card_text = "pools/card_text_tcg.npy"
-extra_args = ["--local-env-threads", "16", "--log-frequency", "20", "--bfloat16"]   # mixed precision: bf16 compute, f32 params
+extra_args = ["--local-env-threads", "16", "--log-frequency", "20"]
