@@ -282,7 +282,10 @@
 
     async GameSelectChain(m) {
       const forced = m.cards.some((c) => c.isForced);
-      if (m.cards.length === 0 || (!forced && m.specialCount === 0)) return respond(-1);
+      // Ask the model at every window with a legal activation, as the training env does
+      // (ygopro.h only auto-passes when size == 0). Copying DN's "Chaining: Auto" rule
+      // (pass when specialCount == 0) hid hand traps and quick effects from the bot.
+      if (m.cards.length === 0) return respond(-1);
       const chains = m.cards.map((c, i) => ({ code: (c.code || 0) >>> 0, location: cardLocation(c),
         effect_description: c.effect || 0, response: i }));
       respond((await predict({ msg_type: "select_chain", forced, chains })).response);
