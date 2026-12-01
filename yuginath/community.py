@@ -288,10 +288,12 @@ def fetch_ledger(repo: str, branch: str | None, local: Path) -> list[dict]:
 
 # ---------------------------------------------------------------- head-to-head
 
-def head_to_head(cfg: dict, deck: Path, new: str, old: str, games: int, seed: int) -> dict:
+def head_to_head(cfg: dict, deck: Path, new: str, old: str, games: int, seed: int,
+                 *, search: bool = False) -> dict:
     """new vs old, each piloting the same deck, half the games each going first.
 
-    Runs ygo-agent's scripts/battle.py, which loads two checkpoints at once.
+    With search=True, the first checkpoint uses offline look-ahead and the
+    result also contains exact counts, a confidence interval and timings.
     """
     t = cfg["train"]
     root = Path(t["ygo_agent_dir"]).resolve()
@@ -315,8 +317,22 @@ def head_to_head(cfg: dict, deck: Path, new: str, old: str, games: int, seed: in
     env.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
     if t.get("xla_device"):
         env["JAX_PLATFORMS"] = t["xla_device"]
+    if search:
+        cmd[2] = str(Path(__file__).resolve().parents[1] / "scripts" / "battle.py")
+        cmd.append("--search")
+        env["JAX_PLATFORMS"] = "cpu"
+        env.pop("YGOENV_LP_SHAPING", None)
     print(f"[community] {new_name(new)} vs {new_name(old)}, {games} games", flush=True)
     proc = subprocess.run(cmd, cwd=root / "scripts", env=env, capture_output=True, text=True)
+    if search:
+        for line in reversed(proc.stdout.splitlines()):
+            if proc.returncode == 0 and line.startswith("SEARCH_RESULT "):
+                result = json.loads(line.removeprefix("SEARCH_RESULT "))
+                if result["games"] != games:
+                    raise RuntimeError(f"battle.py completed {result['games']} of {games} games")
+                return {**result, "opponent": "greedy", "seed": seed}
+        sys.stderr.write(proc.stdout[-2000:] + proc.stderr[-4000:])
+        raise RuntimeError(f"battle.py search evaluation failed (exit {proc.returncode})")
     m = re.search(r"win_rate=([0-9.]+)", proc.stdout)
     if proc.returncode != 0 or not m:
         sys.stderr.write(proc.stdout[-2000:] + proc.stderr[-4000:])

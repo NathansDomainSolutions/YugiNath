@@ -367,3 +367,48 @@ Known gaps for the next steps:
   hasn't learned it. That's why each round trains on the champion first.
 
 [ygo-agent]: https://github.com/sbl1996/ygo-agent
+
+### Offline look-ahead
+
+Run `bash scripts/build_replay.sh` after installing ygo-agent. This builds a
+separate replay extension using the installed engine source. From the repo
+root, run the Sky Striker mirror match with:
+
+```bash
+external/venv/bin/python - <<'PY'
+import json
+from pathlib import Path
+from yuginath.community import head_to_head
+from yuginath.config import load_config
+
+cfg = load_config("config/striker.toml")
+model = "runs/community/models/f336dc7abc8a4d49be67ee8dcddf94773601dae6a5d2c5ba646e0aafdb777464.flax_model"
+result = head_to_head(cfg, Path("decks/skystriker.ydk"), model, model, 256, 20261130, search=True)
+print(json.dumps(result, indent=2))
+PY
+```
+
+The evaluator alternates the search seat and reports a 95% Wilson interval,
+decision timings, action changes, and fallbacks. Search tries up to three
+policy choices at idle and battle prompts. Each branch stops after three
+more friendly decisions, a turn change, or a terminal result. The search
+worker falls back to the policy argmax on error or after the 1.5 s budget.
+
+This is a perfect-information upper-bound experiment. Replay preserves the
+original hidden deal and future deck order. Changing the seed can invalidate
+historical responses, so sampling alternate hidden hands requires a separate
+engine operation that preserves public history and card locations. Dueling
+Nexus would also need position reconstruction, including approximations for
+once-per-turn usage, lingering effects, and turn state.
+
+On the development CPU, creating, replaying, verifying, and closing a Sky
+Striker branch averaged 5.4 ms at the initial prompt, 9.2 ms after 32
+responses, and 13.6 ms after 64 responses.
+
+The 256-game CPU run with seed 20261130 and checkpoint `f336dc7abc8a…`
+finished 137–119 for search (53.5%, 95% CI 47.4%–59.5%). Search won 53 of
+128 games going first and 84 of 128 going second. Decision time averaged
+21.25 ms on the search seat and 5.01 ms on the greedy seat (13.30 ms
+overall). Eligible decisions averaged 101.50 ms, with 678 changed actions
+and zero fallbacks across 4,601 attempts. The interval includes 50%, so
+search remains an offline experiment.

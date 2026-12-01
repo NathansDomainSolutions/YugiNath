@@ -1,0 +1,26 @@
+--- a/scripts/battle.py
++++ b/scripts/battle.py
+@@ -53,6 +53,9 @@
+     truncate: float = 0.0
+     """the truncation ratio of games"""
+
++    search: bool = False
++    """use YugiNath offline look-ahead for agent 1"""
++
+     verbose: bool = False
+     """whether to print debug information"""
+     record: bool = False
+@@ -99,6 +102,13 @@
+     cc.set_cache_dir(os.path.expanduser("~/.cache/jax"))
+
+     args = tyro.cli(Args)
++
++    if args.search:
++        from pathlib import Path
++        sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
++        from yuginath.search_battle import run_search_battle
++        run_search_battle(args, create_agent1)
++        sys.exit(0)
+
+     if args.record:
+         args.num_envs = 1

@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from yuginath import community as c
 
@@ -136,6 +137,30 @@ class ModelFile(unittest.TestCase):
             bad.write_bytes(b"PK\x03\x04")
             self.assertTrue(c.looks_like_flax_model(good))
             self.assertFalse(c.looks_like_flax_model(bad))
+
+
+class BattleSearch(unittest.TestCase):
+    def test_opt_in_keeps_results_separate_from_grind_evaluations(self):
+        from yuginath.config import load_config
+
+        cfg = load_config(None)
+        deck = ROOT / "decks/skystriker.ydk"
+        args = (cfg, deck, "a", "a", 8, 123)
+        with patch.object(c.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, "win_rate=0.5\n", "")
+            plain = c.head_to_head(*args)
+            cmd = run.call_args.args[0]
+            self.assertEqual(cmd[2], "battle.py")
+            self.assertNotIn("--search", cmd)
+            self.assertEqual(plain, {"games": 8, "win_rate": 0.5, "opponent": "base_model", "seed": 123})
+
+            metrics = {"games": 8, "wins": 4, "win_rate": 0.5, "ci95": [0.22, 0.78]}
+            output = "SEARCH_RESULT " + json.dumps(metrics) + "\n"
+            run.return_value = subprocess.CompletedProcess([], 0, output, "")
+            ev = c.head_to_head(*args, search=True)
+            self.assertIn("--search", run.call_args.args[0])
+            self.assertEqual(run.call_args.kwargs["env"]["JAX_PLATFORMS"], "cpu")
+            self.assertEqual(ev, {**metrics, "opponent": "greedy", "seed": 123})
 
 
 if __name__ == "__main__":

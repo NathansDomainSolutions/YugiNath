@@ -1,0 +1,28 @@
+"""Run the installed ygo-agent battle, with optional YugiNath search."""
+from dataclasses import dataclass
+from pathlib import Path
+import os
+import sys
+
+import ygoai
+
+
+if __name__ == "__main__":
+    upstream = Path(ygoai.__file__).resolve().parents[1] / "scripts"
+    search_flags = [arg for arg in sys.argv[1:] if arg in ("--search", "--no-search")]
+    search = bool(search_flags and search_flags[-1] == "--search")
+    if not search and not any(arg in ("--help", "-h") for arg in sys.argv):
+        args = [arg for arg in sys.argv[1:] if arg not in ("--no-search", "--search")]
+        os.execv(sys.executable, [sys.executable, str(upstream / "battle.py"), *args])
+    sys.path.insert(0, str(upstream))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import battle
+    import tyro
+    from yuginath.search_battle import run_search_battle
+
+    @dataclass
+    class Args(battle.Args):
+        search: bool = False
+        """Use look-ahead for agent 1 in an offline same-checkpoint evaluation."""
+
+    run_search_battle(tyro.cli(Args), battle.create_agent1)

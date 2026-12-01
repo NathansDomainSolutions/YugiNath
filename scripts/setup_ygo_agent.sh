@@ -66,6 +66,11 @@ git apply "$OLDPWD/scripts/patches/ygo-agent-core2026.patch"
 git apply "$OLDPWD/scripts/patches/ygo-agent-card-text.patch"  # card-text input (config train.card_text)
 git apply "$OLDPWD/scripts/patches/ygo-agent-announce-retry.patch"  # declare the next card when the core refuses one
 
+# Add the optional offline battle flag; keep the installed script on repeat setups.
+if ! git apply --reverse --check "$OLDPWD/scripts/patches/ygo-agent-search.patch" 2>/dev/null; then
+  git apply "$OLDPWD/scripts/patches/ygo-agent-search.patch"
+fi
+
 SO_DIR=ygoenv/ygoenv/ygopro
 if [ "${ENGINE:-source}" = "prebuilt" ]; then
   PYTAG=$(python -c 'import sys; print(f"cp{sys.version_info[0]}{sys.version_info[1]}")')
