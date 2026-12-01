@@ -12,7 +12,9 @@ hour (a model being written or evaluated). Files not named <sha>.flax_model
 (hand-made conversions such as 9e27-text) are never touched.
 
 Publishing copies the run's lineage.jsonl, grind.csv and best model id into
-results/<run>/, then commits and pushes them if they changed.
+results/<run>/ (and the live Dueling Nexus model id + DN lineage into results/nexus/),
+then commits and pushes them if they changed. Model weights go to the GitHub release
+<run>-models: any best or live DN model the release lacks is uploaded.
 """
 from __future__ import annotations
 
@@ -62,8 +64,14 @@ def publish(run: str, push: bool) -> str:
     state = src / "grind.json"
     if state.exists():
         (dst / "best.txt").write_text(Path(json.loads(state.read_text())["best"]).name + "\n")
+    nexus = Path("results/nexus")  # the model the Dueling Nexus bot plays, and its DN learning history
+    nexus.mkdir(parents=True, exist_ok=True)
+    if Path("runs/nexus/current.txt").exists():
+        (nexus / "current.txt").write_text(Path(Path("runs/nexus/current.txt").read_text().strip()).name + "\n")
+    if Path("runs/nexus/lineage.jsonl").exists():
+        (nexus / "lineage.jsonl").write_bytes(Path("runs/nexus/lineage.jsonl").read_bytes())
     subprocess.run(["python3", "scripts/progress_chart.py"], capture_output=True)  # results/progress.svg
-    subprocess.run(["git", "add", str(dst), "results/progress.svg", "results/progress.png"], check=True)
+    subprocess.run(["git", "add", str(dst), str(nexus), "results/progress.svg", "results/progress.png"], check=True)
     if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode == 0:
         return "no new results"
     kept = len((dst / "lineage.jsonl").read_text().splitlines()) if (dst / "lineage.jsonl").exists() else 0
@@ -71,12 +79,33 @@ def publish(run: str, push: bool) -> str:
     email = subprocess.run(["git", "log", "-1", "--format=%ae"], capture_output=True, text=True).stdout.strip()
     msg = f"{run} grind: {kept} models kept so far, best {best}\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
     subprocess.run(["git", "-c", "user.name=NathansDomainSolutions", "-c", f"user.email={email}",
-                    "commit", "-qm", msg, "--", str(dst), "results/progress.svg", "results/progress.png"], check=True)
+                    "commit", "-qm", msg, "--", str(dst), str(nexus), "results/progress.svg", "results/progress.png"],
+                   check=True)
     if push:
         branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "@{u}"], capture_output=True,
                                 text=True).stdout.strip().split("/", 1)[-1] or "HEAD"
         subprocess.run(["git", "push", "-q", "origin", f"HEAD:{branch}"], check=True)
     return f"committed best {best}" + (" and pushed" if push else "")
+
+
+def upload(run: str) -> str:
+    """Upload the run's best model and the live DN model to the GitHub release <run>-models
+    (weights are too big for git). Only files the release doesn't have yet are sent."""
+    tag = f"{run}-models"
+    want = []
+    for p in [Path(f"results/{run}/best.txt"), Path("results/nexus/current.txt")]:
+        if p.exists():
+            f = MODELS / p.read_text().strip()
+            if SHA.fullmatch(f.stem) and f.exists() and f not in want:
+                want.append(f)
+    have = subprocess.run(["gh", "release", "view", tag, "--json", "assets", "--jq", ".assets[].name"],
+                          capture_output=True, text=True)
+    if have.returncode != 0:
+        return f"release {tag} not found"
+    new = [f for f in want if f.name not in have.stdout.split()]
+    for f in new:
+        subprocess.run(["gh", "release", "upload", tag, str(f)], check=True, capture_output=True)
+    return f"uploaded {' '.join(f.stem[:12] for f in new)}" if new else "release up to date"
 
 
 def main() -> int:
@@ -86,7 +115,9 @@ def main() -> int:
     a.add_argument("--no-push", action="store_true")
     a = a.parse_args()
     gone = prune(a.run, a.keep)
-    print(time.strftime("%F %T"), f"pruned {len(gone)}: {' '.join(gone) or '-'};", publish(a.run, not a.no_push), flush=True)
+    pub = publish(a.run, not a.no_push)
+    up = upload(a.run) if not a.no_push else "no upload"
+    print(time.strftime("%F %T"), f"pruned {len(gone)}: {' '.join(gone) or '-'};", pub + ";", up, flush=True)
     return 0
 
 
