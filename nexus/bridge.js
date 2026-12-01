@@ -78,7 +78,14 @@
       overlay_sequence: overlay ? (c.subSequence ?? c.position ?? 0) : -1,
     };
   }
-  const cardInfo = (c) => ({ code: (c.code || 0) >>> 0, controller: ctrl(c.controller),
+  // DN alternate artworks have their own ids (Super Polymerization 48130398 = 48130397);
+  // the model only knows the base card. Alt arts alias a base id less than 20 away.
+  function baseCode(code) {
+    code = (code || 0) >>> 0;
+    const d = code && Engine.getCardData(code);
+    return d && d.alias && Math.abs(code - d.alias) < 20 ? d.alias >>> 0 : code;
+  }
+  const cardInfo = (c) => ({ code: baseCode(c.code), controller: ctrl(c.controller),
     location: locName(c.location), sequence: c.sequence || 0 });
 
   function cardJSON(c, controller, location, sequence, overlaySeq) {
@@ -90,7 +97,7 @@
     if (type & TYPE_LINK) level = live ? c.linkRating : level;
     const counters = c.counters ? Object.values(c.counters) : [];
     return {
-      code: (c.code || 0) >>> 0,
+      code: baseCode(c.code),
       location, sequence, controller: ctrl(controller),
       position: overlaySeq >= 0 ? "faceup" : (POS[c.position & 0xf] || "none"),
       overlay_sequence: overlaySeq,
@@ -108,8 +115,13 @@
   function myDeckList() {
     const deck = (window.Decks || []).find((d) => d.id === Game.selectedDeck);
     let main = deck ? deck.main_deck : [];
-    if (typeof main === "string") { try { main = JSON.parse(main); } catch (e) { main = []; } }
-    return (main || []).map(Number);
+    // DN gives "98684220,98684220,..." (no brackets): JSON.parse threw on it, so the
+    // bot was never told its own deck. Accept both forms.
+    if (typeof main === "string") {
+      try { main = JSON.parse(main); } catch (e) { main = main.split(",").filter((s) => s.trim()); }
+      if (!Array.isArray(main)) main = [main];
+    }
+    return (main || []).map(Number).filter(Boolean).map(baseCode);
   }
 
   // The whole board, as ygoinf's Input.cards. The bot's own deck is listed from
@@ -125,7 +137,7 @@
           if (!c) return;
           const seq = c.sequence ?? i;
           out.push(cardJSON(c, p, LOC[loc], seq, -1));
-          if (p === 0 && c.code) mineSeen.push(c.code);
+          if (p === 0 && c.code) mineSeen.push(baseCode(c.code));
           (c.overlays || []).forEach((o, k) => {
             if (o) out.push(cardJSON(o, p, "mzone", seq, k));
           });
@@ -286,14 +298,14 @@
       // (ygopro.h only auto-passes when size == 0). Copying DN's "Chaining: Auto" rule
       // (pass when specialCount == 0) hid hand traps and quick effects from the bot.
       if (m.cards.length === 0) return respond(-1);
-      const chains = m.cards.map((c, i) => ({ code: (c.code || 0) >>> 0, location: cardLocation(c),
+      const chains = m.cards.map((c, i) => ({ code: baseCode(c.code), location: cardLocation(c),
         effect_description: c.effect || 0, response: i }));
       respond((await predict({ msg_type: "select_chain", forced, chains })).response);
     },
 
     async GameSelectEffectYesNo(m) {
       const c = m.card || m;
-      respond((await predict({ msg_type: "select_effectyn", code: (c.code || 0) >>> 0, location: cardLocation(c),
+      respond((await predict({ msg_type: "select_effectyn", code: baseCode(c.code), location: cardLocation(c),
         effect_description: m.effect ?? m.description ?? 0 })).response);
     },
 
@@ -304,7 +316,7 @@
     async GameSelectPosition(m) {
       const positions = [1, 2, 4, 8].filter((b) => m.positions & b).map((b) => POS[b]);
       if (positions.length === 1) return respond(firstBits(m.positions, 1)[0]);
-      respond((await predict({ msg_type: "select_position", code: m.cardCode || 0, positions })).response);
+      respond((await predict({ msg_type: "select_position", code: baseCode(m.cardCode), positions })).response);
     },
 
     async GameSelectOption(m) {
