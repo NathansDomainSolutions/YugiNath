@@ -1,0 +1,26 @@
+# Sky Striker (decks/skystriker.ydk, DN deck "YugiNath Sky Striker"): the user's main deck again
+# from 2026-11-30, trained from the best card-text model so far (64282b8d489f, Unchained
+# round 1). config/skystriker.toml is the older Sky Striker run (best 1e836e15).
+#   python3 -m yuginath --config config/striker.toml grind
+
+[run]
+name = "striker"
+champion = "decks/skystriker.ydk"
+start_deck = "decks/skystriker.ydk"
+runs_dir = "runs"
+
+[pool]
+file = "pools/toon.txt"
+
+[train]
+iterations = 150                   # about 5M steps per round (150 x 128 envs x 128 steps x 2 threads)
+local_num_envs = 128               # bf16 halves activation memory; 128 OOMed in f32 (2026-11-30)
+num_actor_threads = 2
+num_minibatches = 32
+learning_rate = 3e-4
+eval_episodes = 128
+timeout_s = 3600
+opponent_decks = "runs/skystriker/decks"   # Toon pool minus 10 of the 11 RoLaD copies (user, 2026-11-28)
+initial_checkpoint = "runs/community/models/64282b8d489f83f8aed21b0d58a0b0993974a5b052fbf89e95187a87d508ed73.flax_model"   # best model 2026-11-30 (Unchained round 1, 88.7%)
+card_text = "pools/card_text_tcg.npy"
+extra_args = ["--local-env-threads", "16", "--log-frequency", "20", "--bfloat16"]   # mixed precision: bf16 compute, f32 params
