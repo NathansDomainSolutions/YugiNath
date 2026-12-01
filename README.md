@@ -412,3 +412,17 @@ finished 137–119 for search (53.5%, 95% CI 47.4%–59.5%). Search won 53 of
 overall). Eligible decisions averaged 101.50 ms, with 678 changed actions
 and zero fallbacks across 4,601 attempts. The interval includes 50%, so
 search remains an offline experiment.
+
+For the follow-up variants, run the tracked `scripts/battle.py` with
+`--search` from `external/ygo-agent/scripts` so the engine can load card
+scripts. Add these flags cumulatively to compare each change.
+
+| Flags added | Search behavior |
+|---|---|
+| `--search-next-turn` | Score the first decision after the root player's next turn begins, with a cap of 60 decisions including the candidate move. |
+| `--search-stochastic` | Try up to six candidates, with four rollouts each. Sample commands and effect responses at temperature 0.5 and average leaf scores. Card selections stay greedy. |
+| `--search-chains` | Include chain responses as search roots. |
+
+Each run reports win counts, the Wilson interval, decision latency, and
+fallback counts. The default decision budget is 1.5 seconds. The
+`--search-budget` override is available for offline timing experiments.

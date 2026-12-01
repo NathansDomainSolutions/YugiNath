@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 try:
     import numpy as np
-    from yuginath.lookahead import choose_action
+    from yuginath.lookahead import SearchOptions, choose_action
 except ImportError:
     choose_action = None
 
@@ -34,6 +34,7 @@ class Duel:
             _, _, value = self.scenario[self.row]
         return {
             "actions_": np.full((1, 4, 4), self.msg),
+            "global_": np.array([[0] * 7 + [self.to_play == (self.turn % 2)]]),
             "value": np.array([value]),
             "actor": np.array([self.to_play]),
             "mask_": None,
@@ -94,6 +95,27 @@ class LookaheadTest(unittest.TestCase):
         self.assertTrue(all(c.closed for c in duel.children))
         self.assertEqual(self.carries[0][0].tolist(), [10])
         self.assertEqual(duel.row, -1)
+
+    def test_next_turn_rolls_through_opponent_and_caps_at_60(self):
+        next_turn = [(1, 19, 0.9), (0, 19, -0.9), (1, 20, -0.8)]
+        capped = [(1, 19, -0.1)] * 60
+        duel = Duel([next_turn, 1, capped])
+        self.assertEqual(
+            choose_action(duel, self.priors, self.carries, self.predict,
+                          options=SearchOptions(next_turn=True)),
+            (0, "searched"),
+        )
+        self.assertEqual([child.row for child in duel.children], [2, 0, 59])
+
+    def test_stochastic_chain_repeats_each_candidate(self):
+        duel = Duel([1, 0, 1, 1], msg=2)
+        self.assertEqual(
+            choose_action(duel, self.priors, self.carries, self.predict,
+                          options=SearchOptions(stochastic=True, chains=True)),
+            (1, "searched"),
+        )
+        self.assertEqual(len(duel.children), 16)
+        self.assertTrue(all(child.closed for child in duel.children))
 
     def test_fallback_discards_partial_results_and_closes_branches(self):
         duel = Duel([1, 0, [(0, 0, 0)]], msg=8)

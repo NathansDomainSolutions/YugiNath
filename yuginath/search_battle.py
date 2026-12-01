@@ -3,6 +3,7 @@
 from collections import Counter
 from dataclasses import asdict
 import json
+import math
 import os
 from pathlib import Path
 import random
@@ -12,7 +13,7 @@ import flax
 import jax
 import numpy as np
 
-from .lookahead import TOP_K
+from .lookahead import STOCHASTIC_BATCHES, TOP_K, SearchOptions
 from .search_worker import SearchWorker
 from .replay import init_replay, new_from_history
 from .stats import wilson_interval
@@ -39,13 +40,13 @@ def _load_policy(agent, checkpoint, sample, seed, batches):
     return predict
 
 
-def init_worker(lang, deck, codes, model_args, embeddings, checkpoint, sample, seed):
+def init_worker(lang, deck, codes, model_args, embeddings, checkpoint, sample, seed, batches):
     """Initialize the private engine and compile the rollout policy in the worker."""
     from ygoai.rl.jax.agent import RNNAgent
 
     init_replay(lang, deck, codes)
     agent = RNNAgent(**model_args, embedding_shape=embeddings)
-    return _load_policy(agent, checkpoint, sample, seed, (1, TOP_K))
+    return _load_policy(agent, checkpoint, sample, seed, batches)
 
 
 def _validate(args):
@@ -61,6 +62,14 @@ def _validate(args):
 
 def run_search_battle(args, create_agent):
     _validate(args)
+    options = SearchOptions(
+        getattr(args, "search_next_turn", False),
+        getattr(args, "search_stochastic", False),
+        getattr(args, "search_chains", False),
+    )
+    budget = getattr(args, "search_budget", 1.5)
+    if not math.isfinite(budget) or budget <= 0:
+        raise ValueError("search budget must be positive and finite")
     os.environ.setdefault("JAX_PLATFORMS", args.xla_device or "cpu")
     os.environ.pop("YGOENV_LP_SHAPING", None)
     from jax.experimental.compilation_cache import compilation_cache
@@ -82,12 +91,13 @@ def run_search_battle(args, create_agent):
     factory_args = (
         args.lang, args.deck, args.code_list_file, asdict(args.m1),
         args.num_embeddings, args.checkpoint1, sample, seeds[0],
+        STOCHASTIC_BATCHES if options.stochastic else (1, TOP_K),
     )
-    with SearchWorker(init_worker, factory_args) as worker:
-        return _play_games(args, seeds, decks, engine_options, agent, predict, worker)
+    with SearchWorker(init_worker, factory_args, options) as worker:
+        return _play_games(args, seeds, decks, engine_options, agent, predict, worker, budget)
 
 
-def _play_games(args, seeds, decks, engine_options, agent, predict, worker):
+def _play_games(args, seeds, decks, engine_options, agent, predict, worker, budget):
     seats = [{"games": 0, "wins": 0, "draws": 0} for _ in range(2)]
     # Index 0 is plain greedy, 1 is the seat assigned search.
     decision_count = [0, 0]
@@ -117,7 +127,7 @@ def _play_games(args, seeds, decks, engine_options, agent, predict, worker):
                 status = "skipped"
                 if searching:
                     action, status = worker.choose(
-                        duel, priors, states, budget_s=max(0.0, 1.5 - (monotonic() - start))
+                        duel, priors, states, budget_s=max(0.0, budget - (monotonic() - start))
                     )
                 elapsed = monotonic() - start
                 decision_seconds[searching] += elapsed
@@ -145,6 +155,7 @@ def _play_games(args, seeds, decks, engine_options, agent, predict, worker):
     games = args.num_episodes
     attempts = outcomes.total()
     result = dict(
+        search_options=asdict(worker.options), budget_s=budget,
         games=games, wins=wins, draws=draws, losses=games-wins-draws,
         win_rate=wins / games, ci95=wilson_interval(wins, games),
         search_by_seat=seats, search_attempts=attempts, search_outcomes=dict(outcomes),

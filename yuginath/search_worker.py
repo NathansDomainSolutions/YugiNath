@@ -5,16 +5,20 @@ from time import monotonic
 
 import numpy as np
 
-from .lookahead import choose_action, is_search_decision
+from .lookahead import SearchOptions, choose_action, is_search_decision
 
 
-def _serve(conn, init, init_args):
+def _serve(conn, init, init_args, options):
     try:
         predict = init(*init_args)
         conn.send(None)  # Engine, parameters, and compiled shapes are ready.
         while True:
             duel, priors, states, deadline = conn.recv()
-            result = choose_action(duel, priors, states, predict, budget_s=deadline - monotonic())
+            seed = ((int(duel.config[0]) << 32) | len(duel.responses)) if options.stochastic else 0
+            result = choose_action(
+                duel, priors, states, predict, budget_s=deadline - monotonic() - 0.025,
+                options=options, seed=seed,
+            )
             conn.send(result)
     except EOFError:
         pass
@@ -27,7 +31,8 @@ def _serve(conn, init, init_args):
 class SearchWorker:
     """A warmed spawn process. Kill only this child if it blocks in native code."""
 
-    def __init__(self, init, init_args):
+    def __init__(self, init, init_args, options=SearchOptions()):
+        self.options = options
         self.init = init
         self.init_args = init_args
         self.proc = None
@@ -38,7 +43,7 @@ class SearchWorker:
     def _start(self):
         ctx = get_context("spawn")
         self.conn, child = ctx.Pipe()
-        self.proc = ctx.Process(target=_serve, args=(child, self.init, self.init_args), daemon=True)
+        self.proc = ctx.Process(target=_serve, args=(child, self.init, self.init_args, self.options), daemon=True)
         try:
             self.proc.start()
         finally:
@@ -88,7 +93,7 @@ class SearchWorker:
         deadline = monotonic() + budget_s
         greedy = int(np.argmax(priors[:duel.num_options]))
         try:
-            if not is_search_decision(duel):
+            if not is_search_decision(duel, self.options):
                 return greedy, "skipped"
             if self.init_error is not None:
                 return greedy, f"error: {self.init_error}"

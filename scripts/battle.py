@@ -25,4 +25,13 @@ if __name__ == "__main__":
         search: bool = False
         """Use look-ahead for agent 1 in an offline same-checkpoint evaluation."""
 
+        search_next_turn: bool = False
+        """Roll out to the next turn owned by the root player, capped at 60 decisions."""
+        search_stochastic: bool = False
+        """Use six candidates and four temperature-0.5 rollouts per candidate."""
+        search_chains: bool = False
+        """Also search at chain response prompts."""
+        search_budget: float = 1.5
+        """Wall-clock seconds per decision, including policy inference."""
+
     run_search_battle(tyro.cli(Args), battle.create_agent1)
