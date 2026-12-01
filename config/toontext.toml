@@ -1,0 +1,27 @@
+# Toon (decks/champion.ydk, DN deck "YugiNath Toon") played by the card-text model line
+# (Sky Striker -> Dracotail -> DN-learned 12cc8a8cfd94). The user's main deck again from
+# 2026-11-30. config/toon.toml is the older id-only model line (525d15c), which can't
+# load card-text checkpoints.
+#   python3 -m yuginath --config config/toontext.toml grind
+
+[run]
+name = "toontext"
+champion = "decks/champion.ydk"
+start_deck = "decks/champion.ydk"
+runs_dir = "runs"
+
+[pool]
+file = "pools/toon.txt"
+
+[train]
+iterations = 300                   # about 5M steps per round (300 x 64 envs x 128 steps x 2 threads)
+local_num_envs = 64                # 96 gave no speed-up and 128 runs out of VRAM (2026-11-30)
+num_actor_threads = 2
+num_minibatches = 32
+learning_rate = 3e-4
+eval_episodes = 128
+timeout_s = 3600
+opponent_decks = "runs/skystriker/decks"   # Toon pool minus 10 of the 11 RoLaD copies (user, 2026-11-28)
+initial_checkpoint = "runs/community/models/12cc8a8cfd94f127287ac9c2eb92ce0896ca0104ad2ac61a2d006989a53c6b86.flax_model"   # best model 2026-11-30
+card_text = "pools/card_text_tcg.npy"
+extra_args = ["--local-env-threads", "16", "--log-frequency", "20"]
