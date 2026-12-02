@@ -105,6 +105,13 @@ def run_search_battle(args, create_agent):
         args.num_embeddings, args.checkpoint1, sample, seeds[0],
         STOCHASTIC_BATCHES if options.stochastic else (1, TOP_K),
     )
+    if os.environ.get("YN_BIAS_ONLY") == "1":
+        from contextlib import nullcontext
+        from .bias import BiasChooser
+        worker = BiasChooser()
+        worker.options = options
+        with nullcontext(worker):
+            return _play_games(args, seeds, decks, engine_options, agent, predict, worker, budget)
     if getattr(args, "search_nopeek", False):
         from .nexus_search import CHAIN_ROLLOUT, ROLLOUT, ParallelWorlds
         from .nopeek import NoPeekSearcher

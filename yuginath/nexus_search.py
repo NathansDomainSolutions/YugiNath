@@ -49,6 +49,9 @@ ROLLOUT = (SearchOptions(next_turn=True, stochastic=False, chains=True)
 # Blend in the policy prior, and only leave the policy's move for a clear gain.
 PRIOR = float(os.environ.get("YN_SEARCH_PRIOR", "0"))
 MARGIN = float(os.environ.get("YN_SEARCH_MARGIN", "0"))
+# Chain prompts can use their own margin (Ash-on-Engage miss, 2026-12-01).
+CHAIN_MARGIN = float(os.environ.get("YN_SEARCH_CHAIN_MARGIN", os.environ.get("YN_SEARCH_MARGIN", "0")))
+SEARCH_LOG = os.environ.get("YN_SEARCH_LOG", "") == "1"
 
 
 class PositionCard(Card):
@@ -362,6 +365,8 @@ def search_position(request, priors, carry, history, revealed, pool, predict, de
         if position.chain and not free_chain_window(position, request.search_state.open_chain, msg.forced):
             if diagnostics is not None:
                 diagnostics.append("skipped")
+            if SEARCH_LOG:
+                print("[search] chain skipped (not a free chain window)", flush=True)
             return None, 0
         roots = _root_options(request.input, priors)
         opponent_state = tuple(x[0] for x in F.init_rstate())
@@ -384,8 +389,14 @@ def search_position(request, priors, carry, history, revealed, pool, predict, de
     score = mean + PRIOR * prior
     best = int(score.argmax())
     top = int(prior.argmax())
-    if best != top and score[best] - score[top] < MARGIN:
+    margin = CHAIN_MARGIN if position.chain else MARGIN
+    overruled = best != top and score[best] - score[top] >= margin
+    if not overruled:
         best = top
+    if SEARCH_LOG:
+        print("[search] " + ("chain" if position.chain else "main") + f" worlds={result.count} " +
+              " ".join(f"opt{r[0]}:p={prior[i]:.2f},v={mean[i]:+.2f}" for i, r in enumerate(roots)) +
+              f" -> opt{roots[best][0]}" + (" OVERRULED" if overruled else ""), flush=True)
     return roots[best][0], result.count
 
 
