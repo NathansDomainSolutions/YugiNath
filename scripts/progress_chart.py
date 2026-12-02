@@ -23,10 +23,10 @@ from pathlib import Path
 RUNS = ["skystriker", "dracotail"]  # in training order; each starts from the previous best
 COLORS = {"skystriker": "#2a7de1", "dracotail": "#d9480f"}
 REFERENCES = [  # (label, rating) -- hand-placed guesses, see the docstring
-    ("Devlin, locals player (guess)", 450),
-    ("Haven (guess from 0-6 on Dueling Nexus)", 600),
-    ("Joshua Schmidt (very rough guess)", 950),
-    ("Jesse Kotton (very rough guess)", 1050),
+    ("Devlin, locals player (guess)", 300),
+    ("Haven (guess: bot is 0-6 vs him on Dueling Nexus)", 950),
+    ("Joshua Schmidt (very rough guess)", 1300),
+    ("Jesse Kotton (very rough guess)", 1450),
 ]
 
 
