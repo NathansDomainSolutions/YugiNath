@@ -542,12 +542,15 @@
   // hidden bot tab would freeze mid-duel. The watchdog finishes any that stall.
   Game.animationSpeedMultiplier = 0;
   if (window.jQuery) jQuery.fx.off = true;
-  let stalled = 0, lastLen = -1;
+  // A stall = the same message stuck at the front of the queue. (Comparing the
+  // queue length missed the opening-draw freeze: new messages kept arriving.)
+  let stalled = 0, lastHead = null;
   setInterval(() => {
     if (!S.enabled) return;
-    const len = Game.messageQueue ? Game.messageQueue.length : 0;
-    stalled = (len > 0 && Game.isTaskActive && len === lastLen) ? stalled + 1 : 0;
-    lastLen = len;
+    const q = Game.messageQueue || [];
+    const head = q.length ? q[0] : null;
+    stalled = (head && Game.isTaskActive && head === lastHead) ? stalled + 1 : 0;
+    lastHead = head;
     if (stalled >= 2) {
       try { if (window.jQuery) jQuery(":animated").finish(); } catch (e) { /* ignore */ }
       // Only force the queue mid-duel after a long stall (~20 s): at duel start
@@ -562,5 +565,24 @@
       }
     }
   }, 1500);
+  // Dueling Nexus retries a dropped socket exactly once (2 s later) and then
+  // gives up with "Could not reconnect", forfeiting the duel (2026-12-01 vs
+  // Haven). Keep retrying for ~2 minutes instead.
+  if (!Game.__ynReconnect) {
+    Game.__ynReconnect = true;
+    let retries = 0;
+    const prevError = Game.onSocketError, prevOpen = Game.onSocketOpen;
+    Game.onSocketOpen = function () { retries = 0; return prevOpen.apply(this, arguments); };
+    Game.onSocketError = function () {
+      if (Game.isReconnecting && retries < 40) {
+        retries++;
+        log("socket error while reconnecting; retry", retries);
+        setTimeout(() => { try { Game.createSocket(); } catch (e) { log("retry failed", String(e)); } },
+                   Math.min(1000 * retries, 5000));
+        return;
+      }
+      return prevError.apply(this, arguments);
+    };
+  }
   log("installed; model server", SERVER);
 })();
