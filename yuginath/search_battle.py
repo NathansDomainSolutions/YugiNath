@@ -1,7 +1,7 @@
 """Evaluate one frozen checkpoint in alternating seats with and without look-ahead."""
 
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 import math
 import os
@@ -49,6 +49,18 @@ def init_worker(lang, deck, codes, model_args, embeddings, checkpoint, sample, s
     return _load_policy(agent, checkpoint, sample, seed, batches)
 
 
+def init_nopeek_worker(root, lang, codes, model_args, embeddings, checkpoint, sample, seed):
+    from ygoai.rl.jax.agent import RNNAgent
+    from .nexus_search import MetaPool, worker_batches
+    from jax.experimental.compilation_cache import compilation_cache
+
+    compilation_cache.set_cache_dir(os.path.expanduser("~/.cache/jax"))
+    init_replay(lang, None, codes)
+    agent = RNNAgent(**model_args, embedding_shape=embeddings)
+    predict = _load_policy(agent, checkpoint, sample, seed, worker_batches())
+    return MetaPool(root / "runs/meta/decks"), predict
+
+
 def _validate(args):
     if args.env_id != "YGOPro-v1" or args.oppo_info or args.m1.oppo_info:
         raise ValueError("search requires YGOPro-v1 and ordinary player observations")
@@ -94,19 +106,24 @@ def run_search_battle(args, create_agent):
         STOCHASTIC_BATCHES if options.stochastic else (1, TOP_K),
     )
     if getattr(args, "search_nopeek", False):
-        from contextlib import nullcontext
+        from .nexus_search import CHAIN_ROLLOUT, ROLLOUT, ParallelWorlds
         from .nopeek import NoPeekSearcher
-        predict = _load_policy(agent, args.checkpoint1, sample, seeds[0], STOCHASTIC_BATCHES)
+        root = Path(__file__).resolve().parents[1]
         bare = {k: v for k, v in sample.items() if k != "mask_"}
-        for n in STOCHASTIC_BATCHES:  # puzzle observations carry no mask_ key
-            predict(jax.tree.map(lambda x: np.repeat(x, n, axis=0), bare), agent.init_rnn_state(n))
-        worker = NoPeekSearcher(predict, jax.tree.map(lambda x: x[0], agent.init_rnn_state(1)),
-                                Path(__file__).resolve().parents[1], chains=options.chains, seed=args.seed)
-        worker.options = options
-        ctx = nullcontext(worker)
-    else:
-        ctx = SearchWorker(init_worker, factory_args, options)
-    with ctx as worker:
+        worlds = ParallelWorlds(init_nopeek_worker, (
+            root, args.lang, args.code_list_file, asdict(args.m1), args.num_embeddings,
+            args.checkpoint1, bare, seeds[0],
+        ))
+        try:
+            worlds.warm()
+            worker = NoPeekSearcher(jax.tree.map(lambda x: x[0], agent.init_rnn_state(1)), worlds,
+                                    chains=options.chains, seed=args.seed)
+            worker.options = replace(CHAIN_ROLLOUT if worker.chains and not worker.main else ROLLOUT,
+                                     chains=worker.chains)
+            return _play_games(args, seeds, decks, engine_options, agent, predict, worker, budget)
+        finally:
+            worlds.close()
+    with SearchWorker(init_worker, factory_args, options) as worker:
         return _play_games(args, seeds, decks, engine_options, agent, predict, worker, budget)
 
 

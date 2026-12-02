@@ -232,6 +232,12 @@ public:
         return py::make_tuple(rows, int(player == 0 ? ha_p_1_ : ha_p_2_));
     }
 
+    bool has_open_chain() const {
+        if (!duel_started_) return false;
+        const auto& core = reinterpret_cast<duel*>(pduel_)->game_field->core;
+        return !core.current_chain.empty() || !core.new_chains.empty();
+    }
+
     void set_position_history(int player, py::array_t<uint8_t, py::array::c_style> rows, int cursor) {
         auto& history = player == 0 ? history_actions_1_ : history_actions_2_;
         if (player < 0 || player > 1 || cursor < 0 || cursor >= n_history_actions_ ||
@@ -309,6 +315,7 @@ PYBIND11_MODULE(_ygoreplay, m) {
         .def("start_position", &ReplayDuel::start_position)
         .def("position_actions", &ReplayDuel::position_actions)
         .def("dump_position", &ReplayDuel::dump_position)
+        .def("has_open_chain", &ReplayDuel::has_open_chain)
         .def("position_history", &ReplayDuel::position_history)
         .def("set_position_history", &ReplayDuel::set_position_history)
         .def("step", &ReplayDuel::respond);

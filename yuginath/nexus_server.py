@@ -187,7 +187,9 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=False,
 def startup():
     F.init_code_list(os.environ.get("CODE_LIST", str(ROOT / "runs/play/codes_only.txt")))
     _, _, checkpoint = MODEL.ensure()
-    if checkpoint.suffix == ".flax_model" and search_budget() > 0:
+    if checkpoint.suffix == ".flax_model" and search_budget() > 0 and any(
+        search_enabled(msg) for msg in ROOT_MESSAGES
+    ):
         SEARCH_WORKER.warm(search_key(checkpoint))
     threading.Thread(target=expire, daemon=True).start()
 
@@ -198,8 +200,14 @@ def shutdown():
 
 
 def search_budget():
-    budget = float(os.environ.get("YUGINATH_SEARCH_BUDGET", "1.5"))
+    budget = float(os.environ.get("YUGINATH_SEARCH_BUDGET", "0"))
     return budget if math.isfinite(budget) and budget > 0 else 0.0
+
+
+def search_enabled(message):
+    if message == "select_chain":
+        return os.environ.get("YN_SEARCH_CHAIN", "0") == "1"
+    return message in ROOT_MESSAGES and os.environ.get("YN_SEARCH_MAIN", "1") == "1"
 
 
 @app.get("/", response_class=PlainTextResponse)
@@ -293,7 +301,7 @@ def duel_search(body: SearchRequest, duelId: str | None = None):
             record_reveals(duel.revealed, body.input.cards, body.search_state.opponent_reveals)
             budget = search_budget()
             if (budget and duel.checkpoint.suffix == ".flax_model" and len(priors) > 1
-                    and body.input.action_msg.data.msg_type in ROOT_MESSAGES):
+                    and search_enabled(body.input.action_msg.data.msg_type)):
                 history = duel.state.history_actions
                 proposed, samples = SEARCH_WORKER.choose(
                     search_key(duel.checkpoint), body, priors, duel.state.rstate,

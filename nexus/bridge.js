@@ -31,6 +31,7 @@
     fallbacks: 0,
     lastWinRate: null,
     opponentReveals: {},
+    openChain: null,
     log: [],
   };
   window.YugiNath = S;
@@ -181,7 +182,8 @@
     const body = { input: { global: globalState(), cards: boardCards(), action_msg: { data: actionData } },
       prev_action_idx: S.prev, index: S.index,
       search_state: { my_deck_size: Game.fields[0].cards[1]?.length,
-        my_extra: myDeckList("extra_deck"), opponent_reveals: S.opponentReveals } };
+        my_extra: myDeckList("extra_deck"), opponent_reveals: S.opponentReveals,
+        open_chain: S.openChain } };
     let j;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 3500);
@@ -467,11 +469,35 @@
           S.inDuel = true;
           S.newDuelPending = false; S.gameNo++; S.duelId = null; S.segments = [];
           S.opponentReveals = {};
+          S.openChain = [];
           S.firstPlayer = null; S.turnPlayer = 0; log("duel started");
+        } else if (m.type === "GameStart") {
+          // Reconnects can omit links activated before this client joined.
+          S.openChain = null;
         }
         if (m.type === "GameNewTurn") {
           if (S.firstPlayer === null) S.firstPlayer = m.player;
           S.turnPlayer = m.player;
+          S.openChain = [];
+        }
+        if (m.type === "GameChaining" && S.openChain !== null) {
+          const c = m.card || m;
+          const link = {order: S.openChain.length + 1};
+          S.openChain.push(link);
+          const fields = {controller: c.controller, location: c.location, sequence: c.sequence,
+            effect_description: m.effect ?? m.description ?? c.effect};
+          for (const [key, value] of Object.entries(fields)) {
+            if (Number.isInteger(value)) link[key] = value;
+          }
+          link.code = baseCode(c.code) || null;
+        }
+        if (["GameChained", "GameChainSolving", "GameChainSolved"].includes(m.type) &&
+            S.openChain?.length === 0) {
+          // A missing activation message still means the open window is unsafe.
+          S.openChain = null;
+        }
+        if (m.type === "GameChainEnd" || m.type === "GameChainEnded") {
+          S.openChain = [];
         }
         if (m.type === "GameConfirmCards" && Array.isArray(m.cards)) {
           const confirmed = {};

@@ -13,7 +13,7 @@ HERE = Path(__file__).parent
 HEADER = """// ==UserScript==
 // @name         YugiNath bot for Dueling Nexus
 // @namespace    https://github.com/NathansDomainSolutions/YugiNath
-// @version      0.1.1
+// @version      0.1.2
 // @description  Lets the YugiNath model play this Dueling Nexus account's duels. Off until you switch it on.
 // @match        https://duelingnexus.com/duel/*
 // @grant        none

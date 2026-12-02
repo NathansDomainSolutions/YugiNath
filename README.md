@@ -158,18 +158,21 @@ you, use Bot duel instead of Custom game: it plays Dueling Nexus's bot, Nyx.
 ygo-agent, then install the current userscript and restart the Nexus server.
 The bridge sends its prediction payload to `POST /search`. The response's
 `action_index` indexes the live prompt, and `search_samples` counts completed
-hidden-card samples. The search uses its own process and falls back to the
-policy while the worker warms up, if a prompt cannot be reconstructed, or if
-the 1.5-second budget leaves too few comparable samples. Set
-`YUGINATH_SEARCH_BUDGET=0` to use the policy for every prompt.
+hidden-card samples. The live server defaults to `YUGINATH_SEARCH_BUDGET=0`.
+For offline evaluation, use `--search --search-nopeek --search-budget 3`.
+`YN_SEARCH_MAIN` and `YN_SEARCH_CHAIN` independently control main/battle
+and chain search. The no-peek harness also takes `--search-chains` to test
+chains. `YN_SEARCH_NEXT_TURN=1` selects the existing next-turn horizon for
+main/battle search. Chain search always uses that horizon.
 
 The engine rebuilds the visible board and the bot's hand, shuffles its
-remaining deck, and aims for eight samples from `runs/meta/decks` weighted
-by cards the opponent has revealed. It compares actions on the same samples.
-Use the meta deck pool on the server running Nexus. Reconstruction loses
-once-per-turn flags and lingering effects. Chain searches model free-chain
-responses. Prompts that need an unresolved link, a triggering event, or the
-damage-step context can fall back to the policy.
+remaining deck, and uses revealed archetype cards to narrow the deck lists in
+`runs/meta/decks`. Each worker scores every shortlisted move on the same
+hidden-card samples. The policy handles prompts with too few comparable
+samples. Chain search covers free response windows on the opponent's main
+phase, battle step, and end phase. The bridge tracks open links and the
+policy handles prompts when links are active or their state is unknown.
+Reconstruction loses once-per-turn flags and lingering effects.
 
 **Learning:** after every 3 finished games, `scripts/nexus_bot.sh` trains on them
 with PPO, then plays the result against the old model for 256 games. It keeps the new
