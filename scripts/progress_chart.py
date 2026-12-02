@@ -25,7 +25,8 @@ COLORS = {"skystriker": "#2a7de1", "dracotail": "#d9480f"}
 REFERENCES = [  # (label, rating) -- hand-placed guesses, see the docstring
     ("Devlin, locals player (guess)", 450),
     ("Haven (guess from 0-6 on Dueling Nexus)", 600),
-    ("Jesse Kotton / Joshua Schmidt (very rough guesses)", 1000),
+    ("Joshua Schmidt (very rough guess)", 950),
+    ("Jesse Kotton (very rough guess)", 1050),
 ]
 
 
