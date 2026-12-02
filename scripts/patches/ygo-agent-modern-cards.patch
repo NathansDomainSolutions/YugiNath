@@ -1,0 +1,408 @@
+diff --git a/ygoenv/ygoenv/ygopro/ygopro.h b/ygoenv/ygoenv/ygopro/ygopro.h
+index 28a8bbe..221e522 100644
+--- a/ygoenv/ygoenv/ygopro/ygopro.h
++++ b/ygoenv/ygoenv/ygopro/ygopro.h
+@@ -3,6 +3,7 @@
+ 
+ // clang-format off
+ #include <algorithm>
++#include <cstdlib>
+ #include <chrono>
+ #include <cstdint>
+ #include <cstdio>
+@@ -33,6 +34,14 @@
+ #include "ygopro-core/duel.h"
+ #include "ygopro-core/ocgapi.h"
+ 
++// Newer ygopro-core (2025+) dropped these short names; the code below uses them.
++using uint8 = uint8_t;
++using uint16 = uint16_t;
++using uint32 = uint32_t;
++using int8 = int8_t;
++using int32 = int32_t;
++using byte = uint8_t;
++
+ // clang-format on
+ 
+ namespace ygopro {
+@@ -163,6 +172,33 @@ parse_codes_from_opcodes(const std::vector<uint32_t> &opcodes) {
+   return codes;
+ }
+ 
++// Run a card-declaration filter (ygopro-core's opcode program, as in the
++// YGOPro client) against one card. ygo-agent only handled the "one of these
++// codes" form; newer cards declare with filters on type, race, archetype...
++inline bool opcodes_accept(const std::vector<uint32_t> &ops, uint32_t code, const card_data &cd) {
++  std::vector<int64_t> st;
++  auto pop = [&st]() { int64_t v = st.empty() ? 0 : st.back(); if (!st.empty()) st.pop_back(); return v; };
++  for (auto op : ops) {
++    switch (op) {
++    case 0x40000000: { auto b = pop(), a = pop(); st.push_back(a + b); break; }
++    case 0x40000001: { auto b = pop(), a = pop(); st.push_back(a - b); break; }
++    case 0x40000002: { auto b = pop(), a = pop(); st.push_back(a * b); break; }
++    case 0x40000003: { auto b = pop(), a = pop(); st.push_back(b ? a / b : 0); break; }
++    case 0x40000004: { auto b = pop(), a = pop(); st.push_back(a && b); break; }
++    case 0x40000005: { auto b = pop(), a = pop(); st.push_back(a || b); break; }
++    case 0x40000006: { st.push_back(-pop()); break; }
++    case 0x40000007: { st.push_back(!pop()); break; }
++    case 0x40000100: { auto v = (uint32_t)pop(); st.push_back(code == v || (cd.alias && cd.alias == v)); break; }
++    case 0x40000101: { auto v = (uint32_t)pop(); st.push_back(cd.is_setcode(v)); break; }
++    case 0x40000102: { auto v = (uint32_t)pop(); st.push_back((cd.type & v) != 0); break; }
++    case 0x40000103: { auto v = (uint32_t)pop(); st.push_back((cd.race & v) != 0); break; }
++    case 0x40000104: { auto v = (uint32_t)pop(); st.push_back((cd.attribute & v) != 0); break; }
++    default: st.push_back(op); break;
++    }
++  }
++  return st.size() == 1 && st.back() != 0;
++}
++
+ static std::string msg_to_string(int msg) {
+   switch (msg) {
+   case MSG_RETRY:
+@@ -673,11 +709,15 @@ static const std::map<uint8_t, std::string> position2str = {
+     {POS_FACEDOWN, "face-down"},
+     {POS_DEFENSE, "defense"},
+ };
+-DEFINE_X_TO_STRING_FUN(position_to_string, position2str)
++DEFINE_X_TO_STRING_FUN(position_to_string_raw, position2str)
+ 
+ static const ankerl::unordered_dense::map<uint8_t, uint8_t> position2id =
+     make_ids(position2str);
+-DEFINE_X_TO_ID_FUN(position_to_id, position2id)
++DEFINE_X_TO_ID_FUN(position_to_id_raw, position2id)
++
++// ygopro-core 2025+ adds POS_REVEAL (0x80) to positions; the model doesn't use it.
++inline uint8_t position_to_id(uint8_t position) { return position_to_id_raw(position & 0x7f); }
++inline std::string position_to_string(uint8_t position) { return position_to_string_raw(position & 0x7f); }
+ 
+ 
+ #define ATTRIBUTE_NONE 0x0 // token
+@@ -1242,7 +1282,7 @@ inline card_data db_query_card_data(const SQLite::Database &db, CardCode code) {
+   card.code = code;
+   card.alias = query.getColumn("alias");
+   uint64_t setcode = query.getColumn("setcode").getInt64();
+-  card.set_setcode(setcode);
++  write_setcode(card.setcode, setcode);  // card_data::set_setcode before ygopro-core 2025
+   card.type = query.getColumn("type");
+   uint32_t level_ = query.getColumn("level");
+   card.level = level_ & 0xff;
+@@ -1595,10 +1635,10 @@ public:
+         "obs:h_actions_"_.Bind(
+             Spec<uint8_t>({conf["n_history_actions"_], n_action_feats + 2})),
+         "obs:mask_"_.Bind(Spec<uint8_t>({conf["max_cards"_] * 2, 14})),
+-        "info:num_options"_.Bind(Spec<int>({}, {0, conf["max_options"_] - 1})),
+-        "info:to_play"_.Bind(Spec<int>({}, {0, 1})),
+-        "info:is_selfplay"_.Bind(Spec<int>({}, {0, 1})),
+-        "info:win_reason"_.Bind(Spec<int>({}, {-1, 1})),
++        "info:num_options"_.Bind(Spec<int>({}, std::tuple<int, int>{0, conf["max_options"_] - 1})),
++        "info:to_play"_.Bind(Spec<int>({}, std::tuple<int, int>{0, 1})),
++        "info:is_selfplay"_.Bind(Spec<int>({}, std::tuple<int, int>{0, 1})),
++        "info:win_reason"_.Bind(Spec<int>({}, std::tuple<int, int>{-1, 1})),
+         "info:step_time"_.Bind(Spec<double>({2})),
+         "info:deck"_.Bind(Spec<int>({2}))
+       );
+@@ -1606,7 +1646,7 @@ public:
+   template <typename Config>
+   static decltype(auto) ActionSpec(const Config &conf) {
+     return MakeDict(
+-        "action"_.Bind(Spec<int>({}, {0, conf["max_options"_] - 1})));
++        "action"_.Bind(Spec<int>({}, std::tuple<int, int>{0, conf["max_options"_] - 1})));
+   }
+ };
+ 
+@@ -1649,6 +1689,7 @@ constexpr int32_t duel_options_ = ((rules_ & 0xFF) << 16) + (0 & 0xFFFF);
+ 
+ 
+ class YGOProEnvImpl {
++  friend class ReplayDuel;
+ protected:
+   const EnvSpec<YGOProEnvFns> spec_;
+ 
+@@ -1757,6 +1798,7 @@ protected:
+ public:
+   // step return
+   float ret_reward_ = 0;
++  bool ret_done_ = false;  // game over (a shaped reward is nonzero mid-game)
+   int ret_win_reason_ = 0;
+ 
+   YGOProEnvImpl();
+@@ -1818,9 +1860,14 @@ public:
+     auto pduel = YGO_CreateDuel(seed);
+     MDuel mduel{pduel, seed};
+ 
++    // Player 0 always goes first. When training one deck against random
++    // opponents (deck2 "random"), flip a coin for which seat gets deck1, or it
++    // would never learn to go second. Fixed matchups keep deck1 in seat 0,
++    // which scoring code relies on.
++    bool swap_decks = (deck2_ == "random") && (deck1_ != "random") && (duel_gen_() & 1);
+     for (PlayerId i = 0; i < 2; i++) {
+       YGO_SetPlayerInfo(pduel, i, init_lp_, startcount_, drawcount_);
+-      auto [main_deck, extra_deck, deck_name] = load_deck(pduel, i, duel_gen_);
++      auto [main_deck, extra_deck, deck_name] = load_deck(pduel, i, duel_gen_, true, swap_decks ? 1 - i : i);
+       if (i == 0) {
+         mduel.main_deck0 = main_deck;
+         mduel.extra_deck0 = extra_deck;
+@@ -1975,6 +2022,7 @@ public:
+     next();
+ 
+     ret_reward_ = 0;
++    ret_done_ = false;
+     ret_win_reason_ = 0;
+   }
+ 
+@@ -2221,6 +2269,10 @@ public:
+     update_history_actions(to_play_, legal_actions_[idx]);
+ 
+     PlayerId player = to_play_;
++    // YugiNath: optional small reward for LP swings (damage dealt, LP lead),
++    // from YGOENV_LP_SHAPING (e.g. 0.1; unset = off, the original rewards).
++    static const float lp_shaping = std::getenv("YGOENV_LP_SHAPING") ? std::atof(std::getenv("YGOENV_LP_SHAPING")) : 0.0f;
++    const float lp_gap_before = float(lp_[player]) - float(lp_[1 - player]);
+ 
+     if (verbose_) {
+       show_decision(idx);
+@@ -2320,7 +2372,13 @@ public:
+     // if (step_time_count_ % 3000 == 0) {
+     //   fmt::println("Step time: {:.3f}", step_time_ * 1000);
+     // }
++    if (lp_shaping != 0.0f) {
++      float lp_gap_after = float(lp_[player]) - float(lp_[1 - player]);
++      // Capped so the final win/loss reward always dominates.
++      reward += std::clamp(lp_shaping * (lp_gap_after - lp_gap_before) / 8000.0f, -lp_shaping, lp_shaping);
++    }
+     ret_reward_ = reward;
++    ret_done_ = done_;
+     ret_win_reason_ = reason;
+   }
+ 
+@@ -2337,7 +2395,7 @@ public:
+     state["info:to_play"_] = int(to_play_);
+     state["info:is_selfplay"_] = int(play_mode_ == kSelfPlay);
+     state["info:win_reason"_] = win_reason;
+-    if (reward != 0.0) {
++    if (ret_done_) {
+       state["info:step_time"_][0] = 0;
+       state["info:step_time"_][1] = 0;
+       state["info:deck"_][0] = deck_names_ids_[deck_name_[0]];
+@@ -2741,7 +2799,11 @@ private:
+     } else if (effect >= CARD_EFFECT_OFFSET) {
+       effect = effect - CARD_EFFECT_OFFSET + 2;
+     } else {
+-      effect = system_string_to_id(effect);
++      // Unknown system strings (e.g. 60/61 heads/tails on newer coin cards)
++      // use the "default" id; adding them to the table would renumber the
++      // ids trained models already know.
++      auto it = system_string2id.find(effect);
++      effect = it != system_string2id.end() ? it->second : 1;
+     }
+     feat(i, 6) = static_cast<uint8_t>(effect);
+   }
+@@ -2871,7 +2933,9 @@ private:
+     std::mt19937 rnd(seed);
+     // return create_duel(rnd());
+     duel* pduel = new duel();
+-    pduel->random.reset(rnd());
++    // Not create_duel(): its global duel set isn't thread-safe across envs.
++    pduel->random.seed(static_cast<uint32_t>(rnd()));  // mtrandom::reset before ygopro-core 2025
++    pduel->rng_version = 1;
+     return (intptr_t)pduel;
+   }
+ 
+@@ -2965,8 +3029,8 @@ private:
+ 
+   std::tuple<std::vector<CardCode>, std::vector<CardCode>, std::string>
+   load_deck(
+-    intptr_t pduel, PlayerId player, std::mt19937& gen, bool shuffle = true) const {
+-    std::string deck_name = player == 0 ? deck1_ : deck2_;
++    intptr_t pduel, PlayerId player, std::mt19937& gen, bool shuffle = true, int deck_of = -1) const {
++    std::string deck_name = (deck_of < 0 ? player : deck_of) == 0 ? deck1_ : deck2_;
+ 
+     if (deck_name == "random") {
+       // generate random deck name
+@@ -3299,8 +3363,14 @@ private:
+   // 1. read msg_ from data_ and update dp_
+   // 2. (optional) print information if verbose_ is true
+   // 3. update to_play_ and options_ if need action
++  // Declarations the core may still refuse: it answers MSG_RETRY to a card it
++  // won't accept (seen with "declare a monster" filters and newer cards), so
++  // we declare the next candidate instead of ending the episode.
++  std::vector<uint32_t> announce_rest_;
++
+   void handle_message() {
+     msg_ = int(data_[dp_++]);
++    if (msg_ != MSG_RETRY && msg_ != MSG_ANNOUNCE_CARD) announce_rest_.clear();
+     legal_actions_ = {};
+ 
+     if (verbose_) {
+@@ -3702,6 +3772,10 @@ private:
+       }
+       dp_ += 6;
+       // TODO(3): implement output
++    } else if (msg_ == MSG_CANCEL_TARGET) {
++      // Sent by ygopro-core 2025+ when a card stops targeting another
++      // (two info locations). Nothing in the observation tracks it.
++      dp_ += 8;
+     } else if (msg_ == MSG_CARD_TARGET) {
+       if (!verbose_) {
+         dp_ = dl_;
+@@ -3734,6 +3808,7 @@ private:
+       }
+     } else if (msg_ == MSG_CONFIRM_CARDS) {
+       auto player = read_u8();
++      read_u8();  // skip_panel, added in ygopro-core #481
+       auto size = read_u8();
+       std::vector<Card> cards;
+       for (int i = 0; i < size; ++i) {
+@@ -4158,8 +4233,27 @@ private:
+         winner->notify("You won (" + l_reason + ").");
+         loser->notify("You lost (" + l_reason + ").");
+       }
++    } else if (msg_ == MSG_REVERSE_DECK) {
++      // Informational, no payload.
++    } else if (msg_ == MSG_DECK_TOP) {
++      // Informational: player, sequence, code (u32).
++      read_u8();
++      read_u8();
++      read_u32();
++    } else if (msg_ == MSG_TOSS_COIN || msg_ == MSG_TOSS_DICE) {
++      // Informational: player, count, then one result byte each.
++      auto player = read_u8();
++      int count = read_u8();
++      std::string res;
++      for (int i = 0; i < count; i++) res += " " + std::to_string(read_u8());
++      if (verbose_) {
++        players_[player]->notify(std::string(msg_ == MSG_TOSS_COIN ? "Coin" : "Dice") + " result:" + res);
++      }
+     } else if (msg_ == MSG_RETRY) {
+-      throw std::runtime_error("Retry");
++      if (announce_rest_.empty()) throw std::runtime_error("Retry");
++      uint32_t next_code = announce_rest_.front();
++      announce_rest_.erase(announce_rest_.begin());
++      YGO_SetResponsei(pduel_, next_code);
+     } else if (msg_ == MSG_SELECT_BATTLECMD) {
+       auto player = read_u8();
+       auto activatable = read_cardlist_spec(player, true);
+@@ -4576,8 +4670,13 @@ private:
+       std::vector<std::vector<int>> card_levels;
+       for (int i = 0; i < select_size; ++i) {
+         std::vector<int> levels;
++        // ygopro-core #493: a set bit 31 means one value in the low 31 bits.
+         int level1 = select_params[i] & 0xff;
+         int level2 = (select_params[i] >> 16);
++        if (level2 & 0x8000) {
++          level1 = select_params[i] & 0x7fffffff;
++          level2 = 0;
++        }
+         if (level1 > 0) {
+           levels.push_back(level1);
+         }
+@@ -4608,7 +4707,8 @@ private:
+       auto player = read_u8();
+       auto size = read_u8();
+       auto spe_count = read_u8();
+-      bool forced = read_u8();
++      // ygopro-core 2025+: "forced" is per chain entry, not one byte up front.
++      bool forced = false;
+       dp_ += 8;
+       // auto hint_timing = read_u32();
+       // auto other_timing = read_u32();
+@@ -4618,6 +4718,7 @@ private:
+       std::vector<std::string> specs;
+       for (int i = 0; i < size; ++i) {
+         auto flag = read_u8();
++        forced = read_u8() || forced;
+         CardCode code = read_u32();
+         codes.push_back(code);
+         PlayerId c = read_u8();
+@@ -5160,6 +5261,24 @@ private:
+         resp |= action.attribute_;
+         YGO_SetResponsei(pduel_, resp);
+       };
++    } else if (msg_ == MSG_ANNOUNCE_RACE) {
++      // Not a model decision (no observation encoding for races): declare
++      // `count` random legal races and continue. Newer cards (e.g. Elfnote
++      // decks) ask this; the env used to abort with "Unknown message".
++      auto player = read_u8();
++      int count = read_u8();
++      auto flag = read_u32();
++      std::vector<uint32_t> races;
++      for (int i = 0; i < 32; i++) {
++        if (flag & (1u << i)) races.push_back(1u << i);
++      }
++      std::shuffle(races.begin(), races.end(), gen_);
++      uint32_t resp = 0;
++      for (int i = 0; i < count && i < int(races.size()); i++) resp |= races[i];
++      if (verbose_) {
++        players_[player]->notify("Declared race " + std::to_string(resp));
++      }
++      YGO_SetResponsei(pduel_, resp);
+     } else if (msg_ == MSG_ANNOUNCE_CARD) {
+       auto player = read_u8();
+       int count = read_u8();
+@@ -5170,7 +5289,31 @@ private:
+         opcodes.push_back(read_u32());
+       }
+ 
+-      auto codes = parse_codes_from_opcodes(opcodes);
++      std::vector<uint32_t> codes;
++      bool simple = opcodes.size() == 2 || ((opcodes.size() - 2) % 3 == 0 && opcodes.size() >= 5);
++      for (size_t i = 2; simple && i + 2 < opcodes.size(); i += 3) {
++        simple = opcodes[i + 1] == 0x40000100 && opcodes[i + 2] == 0x40000005;
++      }
++      if (simple) {
++        codes = parse_codes_from_opcodes(opcodes);
++      } else {
++        // A filter: offer the matching cards the opponent plays first, then
++        // our own, then anything in the card list, up to the option limit.
++        ankerl::unordered_dense::set<uint32_t> seen;
++        auto offer = [&](uint32_t c) {
++          if (codes.size() >= 24 || seen.count(c)) return;
++          seen.insert(c);
++          auto it = cards_data_.find(c);
++          if (it != cards_data_.end() && !(it->second.type & 0x4000) && opcodes_accept(opcodes, c, it->second))
++            codes.push_back(c);
++        };
++        for (auto c : (player == 0 ? main_deck1_ : main_deck0_)) offer(c);
++        for (auto c : (player == 0 ? main_deck0_ : main_deck1_)) offer(c);
++        for (const auto &kv : cards_data_) offer(kv.first);
++        if (codes.empty()) {
++          throw std::runtime_error("no card matches the declaration filter");
++        }
++      }
+ 
+       if (verbose_) {
+         auto& pl = players_[player];
+@@ -5191,6 +5334,10 @@ private:
+       callback_ = [this](int idx) {
+         const auto &action = legal_actions_[idx];
+         uint32_t resp = action.response_;
++        announce_rest_.clear();
++        for (const auto &o : legal_actions_) if (o.response_ != resp) announce_rest_.push_back(o.response_);
++        for (const auto &kv : cards_data_)
++          if (announce_rest_.size() < 4096 && !(kv.second.type & 0x4000) && kv.first != resp) announce_rest_.push_back(kv.first);
+         YGO_SetResponsei(pduel_, resp);
+       };
+     } else if (msg_ == MSG_SELECT_POSITION) {
+@@ -5229,9 +5376,11 @@ private:
+       show_deck(0);
+       show_deck(1);
+       show_buffer();
++      std::string hex;
++      for (int i = 0; i < dl_ && i < 256; ++i) hex += fmt::format("{:02x} ", data_[i]);
+       throw std::runtime_error(
+-        fmt::format("Unknown message {}, length {}, dp {}",
+-        msg_to_string(msg_), dl_, dp_));
++        fmt::format("Unknown message {} (id {}), length {}, dp {}; buffer: {}",
++        msg_to_string(msg_), int(msg_), dl_, dp_, hex));
+     }
+   }
+ 
+@@ -5370,7 +5519,7 @@ public:
+       fmt::println("Env {} timeout, new env created", env_id_);
+     } else {
+       auto& env_impl = env_impls_[idx];
+-      done_ = env_impl.ret_reward_ != 0;
++      done_ = env_impl.ret_done_;
+       State state = Allocate();
+       env_impl.WriteState(state);
+     }
