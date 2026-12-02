@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import threading
 import time
 import uuid
+from collections import Counter
 from pathlib import Path
 from typing import Optional, Union
 
@@ -58,12 +60,22 @@ from ygoinf.models import (  # noqa: E402
     DuelPredictResponse,
     MsgResponse,
 )
+from .nexus_search import PositionWorker, SearchRequest, ROOT_MESSAGES, record_reveals  # noqa: E402
 
 ROOT = Path(os.environ.get("YUGINATH_ROOT", Path(__file__).resolve().parents[1]))
 NEXUS = ROOT / "runs" / "nexus"
 GAMES = NEXUS / "games"
 POINTER = NEXUS / "current.txt"
 STATE_EXPIRE = 3 * 3600
+SEARCH_WORKER = PositionWorker()
+
+
+def search_key(checkpoint):
+    return (
+        ROOT.resolve(), checkpoint,
+        Path(os.environ.get("CODE_LIST", ROOT / "runs/play/codes_only.txt")).resolve(),
+        Path(os.environ.get("YUGINATH_NATIVE_CODE_LIST", ROOT / "pools/code_list_tcg.txt")).resolve(),
+    )
 
 
 def sha256_file(path: Path) -> str:
@@ -95,7 +107,7 @@ class Model:
                 self.predictor = F.Predictor.load(str(want), 1)
                 self.path, self.sha = want, sha256_file(want)
                 print(f"[nexus] playing with {want.name} ({self.sha[:12]})", flush=True)
-            return self.predictor, self.sha
+            return self.predictor, self.sha, self.path
 
 
 MODEL = Model()
@@ -144,12 +156,14 @@ class Recorder:
 
 class Duel:
     def __init__(self, game: str):
-        predictor, sha = MODEL.ensure()
+        predictor, sha, self.checkpoint = MODEL.ensure()
         self.predictor = predictor
         self.state = F.PredictState()
         self.state.rstate = F.init_rstate()
         self.rec = Recorder(game, sha)
         self.stamp = time.time()
+        self.lock = threading.Lock()
+        self.revealed = Counter()
 
 
 DUELS: dict[str, Duel] = {}
@@ -164,8 +178,6 @@ def expire():
         time.sleep(600)
 
 
-threading.Thread(target=expire, daemon=True).start()
-
 app = FastAPI()
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=False,
                    allow_methods=["*"], allow_headers=["*"])
@@ -174,7 +186,20 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=False,
 @app.on_event("startup")
 def startup():
     F.init_code_list(os.environ.get("CODE_LIST", str(ROOT / "runs/play/codes_only.txt")))
-    MODEL.ensure()
+    _, _, checkpoint = MODEL.ensure()
+    if checkpoint.suffix == ".flax_model" and search_budget() > 0:
+        SEARCH_WORKER.warm(search_key(checkpoint))
+    threading.Thread(target=expire, daemon=True).start()
+
+
+@app.on_event("shutdown")
+def shutdown():
+    SEARCH_WORKER.close()
+
+
+def search_budget():
+    budget = float(os.environ.get("YUGINATH_SEARCH_BUDGET", "1.5"))
+    return budget if math.isfinite(budget) and budget > 0 else 0.0
 
 
 @app.get("/", response_class=PlainTextResponse)
@@ -235,14 +260,51 @@ def duel_predict(duel_id: str = PathParam(..., alias="duelId"), body: DuelPredic
     duel = DUELS.get(duel_id)
     if duel is None:
         return DuelPredictErrorResponse(error=f"duel {duel_id} not found")
-    if body.index != duel.state.index:
-        return DuelPredictErrorResponse(error=f"index mismatch: expected {duel.state.index}, got {body.index}")
-    duel.stamp = time.time()
-    try:
-        results = predict(duel, body)
-    except Exception as e:  # noqa: BLE001 - report it; the bridge falls back and starts a new duel
-        return DuelPredictErrorResponse(error=f"{type(e).__name__}: {e}")
-    return DuelPredictResponse(predict_results=results, index=duel.state.index)
+    with duel.lock:
+        if body.index != duel.state.index:
+            return DuelPredictErrorResponse(error=f"index mismatch: expected {duel.state.index}, got {body.index}")
+        duel.stamp = time.time()
+        try:
+            results = predict(duel, body)
+        except Exception as e:  # noqa: BLE001 - report it; the bridge falls back and starts a new duel
+            return DuelPredictErrorResponse(error=f"{type(e).__name__}: {e}")
+        return DuelPredictResponse(predict_results=results, index=duel.state.index)
+
+
+@app.post("/search")
+def duel_search(body: SearchRequest, duelId: str | None = None):
+    """Return an index in the live action list, using the bridge's predict payload."""
+    duel_id = duelId or body.duel_id
+    duel = DUELS.get(duel_id) if duel_id else Duel("standalone search")
+    if duel is None:
+        return DuelPredictErrorResponse(error=f"duel {duel_id} not found")
+    with duel.lock:
+        if duel_id and body.index != duel.state.index:
+            return DuelPredictErrorResponse(error=f"index mismatch: expected {duel.state.index}, got {body.index}")
+        duel.stamp = time.time()
+        try:
+            results = predict(duel, body)
+        except Exception as exc:
+            return DuelPredictErrorResponse(error=f"{type(exc).__name__}: {exc}")
+        priors = [p.prob for p in results.action_preds]
+        action = max(range(len(priors)), key=priors.__getitem__)
+        samples = 0
+        try:
+            record_reveals(duel.revealed, body.input.cards, body.search_state.opponent_reveals)
+            budget = search_budget()
+            if (budget and duel.checkpoint.suffix == ".flax_model" and len(priors) > 1
+                    and body.input.action_msg.data.msg_type in ROOT_MESSAGES):
+                history = duel.state.history_actions
+                proposed, samples = SEARCH_WORKER.choose(
+                    search_key(duel.checkpoint), body, priors, duel.state.rstate,
+                    (history.h_actions, history.ha_p), duel.revealed, budget,
+                )
+                if proposed is not None and 0 <= proposed < len(priors) and priors[proposed] >= 0:
+                    action = proposed
+        except Exception as exc:
+            print(f"[nexus search] falling back to policy: {exc}", flush=True)
+        return {"action_index": action, "search_samples": samples,
+                "predict_results": results, "index": duel.state.index}
 
 
 @app.post("/v0/duels/{duelId}/result")

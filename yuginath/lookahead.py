@@ -26,6 +26,7 @@ class SearchOptions:
     next_turn: bool = False
     stochastic: bool = False
     chains: bool = False
+    max_decisions: int | None = None
 
     @property
     def candidates(self):
@@ -50,6 +51,8 @@ def is_search_decision(duel, options=SearchOptions()):
 
 def _is_leaf(candidate, root_player, root_turn, options):
     duel = candidate.duel
+    if options.max_decisions is not None and candidate.decisions >= options.max_decisions:
+        return True
     if not options.next_turn:
         return candidate.own_decisions >= OWN_DECISIONS or duel.turn != root_turn
     acting_on_own_turn = bool(duel.obs["global_"][0, 7])
@@ -62,7 +65,8 @@ def _rollout_action(duel, probs, rng):
     if rng is None or _message(duel) not in (IDLE_COMMAND, BATTLE_COMMAND, CHAIN, EFFECT_YES_NO, YES_NO):
         return int(probs.argmax())
     weights = probs.astype(np.float64) ** 2  # softmax at temperature 0.5
-    return int(rng.choice(len(weights), p=weights / weights.sum()))
+    total = weights.sum()
+    return int(rng.choice(len(weights), p=weights / total)) if total else int(probs.argmax())
 
 
 def _check_time(deadline):

@@ -1,0 +1,8 @@
+--- a/ygoenv/ygoenv/ygopro/ygopro.h
++++ b/ygoenv/ygoenv/ygopro/ygopro.h
+@@ -1690,4 +1690,5 @@
+ 
+ class YGOProEnvImpl {
++  friend class ReplayDuel;
+ protected:
+   const EnvSpec<YGOProEnvFns> spec_;

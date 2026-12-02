@@ -17,7 +17,7 @@ _deck_names = None
 
 
 def init_replay(lang, deck, code_list_file):
-    """Load exactly the scripts, card IDs and decks used by battle.py."""
+    """Load the engine's scripts and card IDs. Pass no deck for puzzle positions."""
     global _native, _deck_names
     from ygoai.utils import get_root_directory, _languages
 
@@ -32,14 +32,19 @@ def init_replay(lang, deck, code_list_file):
     spec.loader.exec_module(native)
 
     db = Path(get_root_directory(), "assets", "locale", _languages[lang], "cards.cdb")
-    deck = Path(deck)
-    decks = {p.stem: str(p) for p in deck.glob("*.ydk")} if deck.is_dir() else {deck.stem: str(deck)}
-    if not decks or not Path(code_list_file).is_file() or not all(Path(p).is_file() for p in decks.values()):
+    deck = Path(deck) if deck is not None else None
+    decks = {}
+    if deck is not None:
+        decks = {p.stem: str(p) for p in deck.glob("*.ydk")} if deck.is_dir() else {deck.stem: str(deck)}
+    if (deck is not None and not decks) or not Path(code_list_file).is_file() or not all(
+        Path(p).is_file() for p in decks.values()
+    ):
         raise ValueError("Replay needs a readable deck and card code list")
     native.init_module(str(db), str(code_list_file), decks)
     _deck_names = set(decks) | {"random"}
     _native = native
-    return "random" if deck.is_dir() else deck.stem
+    if deck is not None:
+        return "random" if deck.is_dir() else deck.stem
 
 
 def _check_deadline(deadline):
@@ -125,3 +130,31 @@ def new_from_history(seed, decks, responses=(), *, max_options=24, n_history_act
         duel.close()
         raise
     return duel
+
+
+def puzzle_card_type(code):
+    return _native.card_type(code)
+
+
+class PuzzleDuel:
+    """A fresh core state at a decision, initialized directly from card placements."""
+
+    def __init__(self, seed, cards, lp, turn, turn_player, phase, actor, chain, history=None):
+        self._duel = _native.Duel(seed, "", "", 24, 32, False)
+        self._update(self._duel.start_position(cards, *lp, turn, turn_player, phase, actor, chain))
+        if history is not None:
+            self._duel.set_position_history(actor, *history)
+
+    def _update(self, state):
+        self.obs, self.to_play, self.num_options, self.done, winner, self.turn = state
+        self.winner = winner if winner in (0, 1) else None
+        del self.obs["mask_"]
+
+    def actions(self):
+        return self._duel.position_actions()
+
+    def step(self, action):
+        self._update(self._duel.step(action))
+
+    def close(self):
+        self._duel = None

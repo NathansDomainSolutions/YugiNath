@@ -154,6 +154,23 @@ it. Enter the duel, pick the deck, Ready. Send yourself the game's link
 (`duelingnexus.com/duel/NA-...`) and join from your own browser. For practice without
 you, use Bot duel instead of Custom game: it plays Dueling Nexus's bot, Nyx.
 
+**Live look-ahead.** Run `bash scripts/build_replay.sh` once after setting up
+ygo-agent, then install the current userscript and restart the Nexus server.
+The bridge sends its prediction payload to `POST /search`. The response's
+`action_index` indexes the live prompt, and `search_samples` counts completed
+hidden-card samples. The search uses its own process and falls back to the
+policy while the worker warms up, if a prompt cannot be reconstructed, or if
+the 1.5-second budget leaves too few comparable samples. Set
+`YUGINATH_SEARCH_BUDGET=0` to use the policy for every prompt.
+
+The engine rebuilds the visible board and the bot's hand, shuffles its
+remaining deck, and aims for eight samples from `runs/meta/decks` weighted
+by cards the opponent has revealed. It compares actions on the same samples.
+Use the meta deck pool on the server running Nexus. Reconstruction loses
+once-per-turn flags and lingering effects. Chain searches model free-chain
+responses. Prompts that need an unresolved link, a triggering event, or the
+damage-step context can fall back to the policy.
+
 **Learning:** after every 3 finished games, `scripts/nexus_bot.sh` trains on them
 with PPO, then plays the result against the old model for 256 games. It keeps the new
 model only if it wins at least half, and the next duel uses it. Each game is learned
@@ -396,10 +413,8 @@ worker falls back to the policy argmax on error or after the 1.5 s budget.
 
 This is a perfect-information upper-bound experiment. Replay preserves the
 original hidden deal and future deck order. Changing the seed can invalidate
-historical responses, so sampling alternate hidden hands requires a separate
-engine operation that preserves public history and card locations. Dueling
-Nexus would also need position reconstruction, including approximations for
-once-per-turn usage, lingering effects, and turn state.
+historical responses. Live Dueling Nexus search instead reconstructs the current
+position from the bridge observation and samples hidden cards from that board.
 
 On the development CPU, creating, replaying, verifying, and closing a Sky
 Striker branch averaged 5.4 ms at the initial prompt, 9.2 ms after 32

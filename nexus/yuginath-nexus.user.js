@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YugiNath bot for Dueling Nexus
 // @namespace    https://github.com/NathansDomainSolutions/YugiNath
-// @version      0.1.0
+// @version      0.1.1
 // @description  Lets the YugiNath model play this Dueling Nexus account's duels. Off until you switch it on.
 // @match        https://duelingnexus.com/duel/*
 // @grant        none
@@ -72,6 +72,7 @@
     decisions: 0,
     fallbacks: 0,
     lastWinRate: null,
+    opponentReveals: {},
     log: [],
   };
   window.YugiNath = S;
@@ -120,7 +121,14 @@
       overlay_sequence: overlay ? (c.subSequence ?? c.position ?? 0) : -1,
     };
   }
-  const cardInfo = (c) => ({ code: (c.code || 0) >>> 0, controller: ctrl(c.controller),
+  // DN alternate artworks have their own ids (Super Polymerization 48130398 = 48130397);
+  // the model only knows the base card. Alt arts alias a base id less than 20 away.
+  function baseCode(code) {
+    code = (code || 0) >>> 0;
+    const d = code && Engine.getCardData(code);
+    return d && d.alias && Math.abs(code - d.alias) < 20 ? d.alias >>> 0 : code;
+  }
+  const cardInfo = (c) => ({ code: baseCode(c.code), controller: ctrl(c.controller),
     location: locName(c.location), sequence: c.sequence || 0 });
 
   function cardJSON(c, controller, location, sequence, overlaySeq) {
@@ -132,8 +140,9 @@
     if (type & TYPE_LINK) level = live ? c.linkRating : level;
     const counters = c.counters ? Object.values(c.counters) : [];
     return {
-      code: (c.code || 0) >>> 0,
+      code: baseCode(c.code),
       location, sequence, controller: ctrl(controller),
+      owner: c.owner === 0 || c.owner === 1 ? c.owner : undefined,
       position: overlaySeq >= 0 ? "faceup" : (POS[c.position & 0xf] || "none"),
       overlay_sequence: overlaySeq,
       attribute: ATTR[(live ? c.attribute : data && data.attribute) || 0] || "none",
@@ -147,11 +156,16 @@
     };
   }
 
-  function myDeckList() {
+  function myDeckList(section) {
     const deck = (window.Decks || []).find((d) => d.id === Game.selectedDeck);
-    let main = deck ? deck.main_deck : [];
-    if (typeof main === "string") { try { main = JSON.parse(main); } catch (e) { main = []; } }
-    return (main || []).map(Number);
+    let cards = deck ? deck[section] : [];
+    // DN gives "98684220,98684220,..." (no brackets): JSON.parse threw on it, so the
+    // bot was never told its own deck. Accept both forms.
+    if (typeof cards === "string") {
+      try { cards = JSON.parse(cards); } catch (e) { cards = cards.split(",").filter((s) => s.trim()); }
+      if (!Array.isArray(cards)) cards = [cards];
+    }
+    return (cards || []).map(Number).filter(Boolean).map(baseCode);
   }
 
   // The whole board, as ygoinf's Input.cards. The bot's own deck is listed from
@@ -166,15 +180,19 @@
         zone.forEach((c, i) => {
           if (!c) return;
           const seq = c.sequence ?? i;
-          out.push(cardJSON(c, p, LOC[loc], seq, -1));
-          if (p === 0 && c.code) mineSeen.push(c.code);
+          const card = cardJSON(c, p, LOC[loc], seq, -1);
+          out.push(card);
+          if ((card.owner ?? p) === 0 && card.code) mineSeen.push(card.code);
           (c.overlays || []).forEach((o, k) => {
-            if (o) out.push(cardJSON(o, p, "mzone", seq, k));
+            if (!o) return;
+            const material = cardJSON(o, p, "mzone", seq, k);
+            out.push(material);
+            if ((material.owner ?? p) === 0 && material.code) mineSeen.push(material.code);
           });
         });
       }
     }
-    const deck = myDeckList();
+    const deck = myDeckList("main_deck");
     for (const code of mineSeen) {
       const k = deck.indexOf(code);
       if (k >= 0) deck.splice(k, 1);
@@ -203,14 +221,24 @@
   async function predict(actionData) {
     if (!S.duelId) await newDuel();
     const body = { input: { global: globalState(), cards: boardCards(), action_msg: { data: actionData } },
-      prev_action_idx: S.prev, index: S.index };
+      prev_action_idx: S.prev, index: S.index,
+      search_state: { my_deck_size: Game.fields[0].cards[1]?.length,
+        my_extra: myDeckList("extra_deck"), opponent_reveals: S.opponentReveals } };
     let j;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3500);
     try {
-      const r = await fetch(`${SERVER}/v0/duels/${S.duelId}/predict`, { method: "POST",
-        headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      let r = await fetch(`${SERVER}/search?duelId=${encodeURIComponent(S.duelId)}`, { method: "POST",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: controller.signal });
+      if (r.status === 404) {
+        r = await fetch(`${SERVER}/v0/duels/${S.duelId}/predict`, { method: "POST",
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: controller.signal });
+      }
       j = await r.json();
     } catch (e) {
       j = { error: String(e) };
+    } finally {
+      clearTimeout(timeout);
     }
     if (!j || j.error || !j.predict_results) {
       // ygoinf can't carry on a duel after a failed step, so start a fresh one
@@ -222,6 +250,7 @@
     const preds = j.predict_results.action_preds;
     let best = 0;
     preds.forEach((p, i) => { if (p.prob > preds[best].prob) best = i; });
+    if (Number.isInteger(j.action_index) && preds[j.action_index]?.prob >= 0) best = j.action_index;
     S.prev = best;
     if (j.predict_results.win_rate >= 0) S.lastWinRate = Math.round(j.predict_results.win_rate * 100) / 100;
     S.decisions++;
@@ -324,15 +353,18 @@
 
     async GameSelectChain(m) {
       const forced = m.cards.some((c) => c.isForced);
-      if (m.cards.length === 0 || (!forced && m.specialCount === 0)) return respond(-1);
-      const chains = m.cards.map((c, i) => ({ code: (c.code || 0) >>> 0, location: cardLocation(c),
+      // Ask the model at every window with a legal activation, as the training env does
+      // (ygopro.h only auto-passes when size == 0). Copying DN's "Chaining: Auto" rule
+      // (pass when specialCount == 0) hid hand traps and quick effects from the bot.
+      if (m.cards.length === 0) return respond(-1);
+      const chains = m.cards.map((c, i) => ({ code: baseCode(c.code), location: cardLocation(c),
         effect_description: c.effect || 0, response: i }));
       respond((await predict({ msg_type: "select_chain", forced, chains })).response);
     },
 
     async GameSelectEffectYesNo(m) {
       const c = m.card || m;
-      respond((await predict({ msg_type: "select_effectyn", code: (c.code || 0) >>> 0, location: cardLocation(c),
+      respond((await predict({ msg_type: "select_effectyn", code: baseCode(c.code), location: cardLocation(c),
         effect_description: m.effect ?? m.description ?? 0 })).response);
     },
 
@@ -343,7 +375,7 @@
     async GameSelectPosition(m) {
       const positions = [1, 2, 4, 8].filter((b) => m.positions & b).map((b) => POS[b]);
       if (positions.length === 1) return respond(firstBits(m.positions, 1)[0]);
-      respond((await predict({ msg_type: "select_position", code: m.cardCode || 0, positions })).response);
+      respond((await predict({ msg_type: "select_position", code: baseCode(m.cardCode), positions })).response);
     },
 
     async GameSelectOption(m) {
@@ -416,6 +448,17 @@
 
   async function decide(type, m) {
     if (!S.enabled) return S.original[type] && S.original[type](m);
+    S.lastAsk = { type, m, at: Date.now() };
+    if (S.retry && S.retry.type === type) {
+      // The server rejected our last answer to this kind of prompt and asked again:
+      // don't let the model repeat it. 1st retry: the always-legal fallback; after
+      // that, cancel if allowed.
+      const n = S.retry.count;
+      S.retry = null;
+      log(type, "answering a retried prompt with", n <= 1 ? "fallback" : "cancel");
+      try { if (n <= 1) FALLBACK[type](m); else respond(-1); } catch (e) { log(type, "retry answer failed", String(e)); }
+      return;
+    }
     try {
       if (!DECIDE[type]) throw new Error("not supported by the model");
       await DECIDE[type](m);
@@ -465,17 +508,43 @@
         if (m.type === "GameStart" && S.newDuelPending) {
           S.inDuel = true;
           S.newDuelPending = false; S.gameNo++; S.duelId = null; S.segments = [];
+          S.opponentReveals = {};
           S.firstPlayer = null; S.turnPlayer = 0; log("duel started");
         }
         if (m.type === "GameNewTurn") {
           if (S.firstPlayer === null) S.firstPlayer = m.player;
           S.turnPlayer = m.player;
         }
+        if (m.type === "GameConfirmCards" && Array.isArray(m.cards)) {
+          const confirmed = {};
+          for (const c of m.cards) {
+            if (!c || (c.owner ?? c.controller) !== 1) continue;
+            const code = baseCode(c.code);
+            if (code) confirmed[code] = (confirmed[code] || 0) + 1;
+          }
+          for (const [code, count] of Object.entries(confirmed)) {
+            S.opponentReveals[code] = Math.max(count, S.opponentReveals[code] || 0);
+          }
+        }
         if (m.type === "GameWin") {
           log(m.player === 0 ? "bot WON" : m.player === 1 ? "bot lost" : "draw");
           reportResult(m.player);
           S.newDuelPending = true;
           S.inDuel = false;
+        }
+        // GameRetry = "an invalid action occurred on the server": our last answer was
+        // illegal. DN only shows an alert, and if nothing answers again the duel
+        // freezes (2026-11-30, Unchained game). Re-answer the same prompt safely; if
+        // the server re-sends the prompt first, decide() sees S.retry and does it.
+        if (m.type === "GameRetry" && S.lastAsk) {
+          const ask = S.lastAsk;
+          S.retries = (S.retries || 0) + 1;
+          S.retry = { type: ask.type, count: (S.retry && S.retry.type === ask.type ? S.retry.count : 0) + 1 };
+          log("server rejected our", ask.type, "answer (retry", S.retry.count + ")");
+          setTimeout(() => {
+            if (S.lastAsk === ask && S.retry) decide(ask.type, ask.m);  // no new prompt came: answer the old one again
+            try { Game.hideAlertWindow && Game.hideAlertWindow(); } catch (e) { /* cosmetic only */ }
+          }, 1500);
         }
         if (m.type === "RequestRpsMove" && !m.alreadySelected) setTimeout(() => Game.sendRpsMove(1 + Math.floor(Math.random() * 3)), 300);
         if (m.type === "RequestStartingPlayer") setTimeout(() => Game.sendStartingPlayer(true), 300);

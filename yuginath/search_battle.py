@@ -93,7 +93,20 @@ def run_search_battle(args, create_agent):
         args.num_embeddings, args.checkpoint1, sample, seeds[0],
         STOCHASTIC_BATCHES if options.stochastic else (1, TOP_K),
     )
-    with SearchWorker(init_worker, factory_args, options) as worker:
+    if getattr(args, "search_nopeek", False):
+        from contextlib import nullcontext
+        from .nopeek import NoPeekSearcher
+        predict = _load_policy(agent, args.checkpoint1, sample, seeds[0], STOCHASTIC_BATCHES)
+        bare = {k: v for k, v in sample.items() if k != "mask_"}
+        for n in STOCHASTIC_BATCHES:  # puzzle observations carry no mask_ key
+            predict(jax.tree.map(lambda x: np.repeat(x, n, axis=0), bare), agent.init_rnn_state(n))
+        worker = NoPeekSearcher(predict, jax.tree.map(lambda x: x[0], agent.init_rnn_state(1)),
+                                Path(__file__).resolve().parents[1], chains=options.chains, seed=args.seed)
+        worker.options = options
+        ctx = nullcontext(worker)
+    else:
+        ctx = SearchWorker(init_worker, factory_args, options)
+    with ctx as worker:
         return _play_games(args, seeds, decks, engine_options, agent, predict, worker, budget)
 
 

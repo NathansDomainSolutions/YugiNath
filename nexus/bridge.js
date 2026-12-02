@@ -30,6 +30,7 @@
     decisions: 0,
     fallbacks: 0,
     lastWinRate: null,
+    opponentReveals: {},
     log: [],
   };
   window.YugiNath = S;
@@ -99,6 +100,7 @@
     return {
       code: baseCode(c.code),
       location, sequence, controller: ctrl(controller),
+      owner: c.owner === 0 || c.owner === 1 ? c.owner : undefined,
       position: overlaySeq >= 0 ? "faceup" : (POS[c.position & 0xf] || "none"),
       overlay_sequence: overlaySeq,
       attribute: ATTR[(live ? c.attribute : data && data.attribute) || 0] || "none",
@@ -112,16 +114,16 @@
     };
   }
 
-  function myDeckList() {
+  function myDeckList(section) {
     const deck = (window.Decks || []).find((d) => d.id === Game.selectedDeck);
-    let main = deck ? deck.main_deck : [];
+    let cards = deck ? deck[section] : [];
     // DN gives "98684220,98684220,..." (no brackets): JSON.parse threw on it, so the
     // bot was never told its own deck. Accept both forms.
-    if (typeof main === "string") {
-      try { main = JSON.parse(main); } catch (e) { main = main.split(",").filter((s) => s.trim()); }
-      if (!Array.isArray(main)) main = [main];
+    if (typeof cards === "string") {
+      try { cards = JSON.parse(cards); } catch (e) { cards = cards.split(",").filter((s) => s.trim()); }
+      if (!Array.isArray(cards)) cards = [cards];
     }
-    return (main || []).map(Number).filter(Boolean).map(baseCode);
+    return (cards || []).map(Number).filter(Boolean).map(baseCode);
   }
 
   // The whole board, as ygoinf's Input.cards. The bot's own deck is listed from
@@ -136,15 +138,19 @@
         zone.forEach((c, i) => {
           if (!c) return;
           const seq = c.sequence ?? i;
-          out.push(cardJSON(c, p, LOC[loc], seq, -1));
-          if (p === 0 && c.code) mineSeen.push(baseCode(c.code));
+          const card = cardJSON(c, p, LOC[loc], seq, -1);
+          out.push(card);
+          if ((card.owner ?? p) === 0 && card.code) mineSeen.push(card.code);
           (c.overlays || []).forEach((o, k) => {
-            if (o) out.push(cardJSON(o, p, "mzone", seq, k));
+            if (!o) return;
+            const material = cardJSON(o, p, "mzone", seq, k);
+            out.push(material);
+            if ((material.owner ?? p) === 0 && material.code) mineSeen.push(material.code);
           });
         });
       }
     }
-    const deck = myDeckList();
+    const deck = myDeckList("main_deck");
     for (const code of mineSeen) {
       const k = deck.indexOf(code);
       if (k >= 0) deck.splice(k, 1);
@@ -173,14 +179,24 @@
   async function predict(actionData) {
     if (!S.duelId) await newDuel();
     const body = { input: { global: globalState(), cards: boardCards(), action_msg: { data: actionData } },
-      prev_action_idx: S.prev, index: S.index };
+      prev_action_idx: S.prev, index: S.index,
+      search_state: { my_deck_size: Game.fields[0].cards[1]?.length,
+        my_extra: myDeckList("extra_deck"), opponent_reveals: S.opponentReveals } };
     let j;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3500);
     try {
-      const r = await fetch(`${SERVER}/v0/duels/${S.duelId}/predict`, { method: "POST",
-        headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      let r = await fetch(`${SERVER}/search?duelId=${encodeURIComponent(S.duelId)}`, { method: "POST",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: controller.signal });
+      if (r.status === 404) {
+        r = await fetch(`${SERVER}/v0/duels/${S.duelId}/predict`, { method: "POST",
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: controller.signal });
+      }
       j = await r.json();
     } catch (e) {
       j = { error: String(e) };
+    } finally {
+      clearTimeout(timeout);
     }
     if (!j || j.error || !j.predict_results) {
       // ygoinf can't carry on a duel after a failed step, so start a fresh one
@@ -192,6 +208,7 @@
     const preds = j.predict_results.action_preds;
     let best = 0;
     preds.forEach((p, i) => { if (p.prob > preds[best].prob) best = i; });
+    if (Number.isInteger(j.action_index) && preds[j.action_index]?.prob >= 0) best = j.action_index;
     S.prev = best;
     if (j.predict_results.win_rate >= 0) S.lastWinRate = Math.round(j.predict_results.win_rate * 100) / 100;
     S.decisions++;
@@ -449,11 +466,23 @@
         if (m.type === "GameStart" && S.newDuelPending) {
           S.inDuel = true;
           S.newDuelPending = false; S.gameNo++; S.duelId = null; S.segments = [];
+          S.opponentReveals = {};
           S.firstPlayer = null; S.turnPlayer = 0; log("duel started");
         }
         if (m.type === "GameNewTurn") {
           if (S.firstPlayer === null) S.firstPlayer = m.player;
           S.turnPlayer = m.player;
+        }
+        if (m.type === "GameConfirmCards" && Array.isArray(m.cards)) {
+          const confirmed = {};
+          for (const c of m.cards) {
+            if (!c || (c.owner ?? c.controller) !== 1) continue;
+            const code = baseCode(c.code);
+            if (code) confirmed[code] = (confirmed[code] || 0) + 1;
+          }
+          for (const [code, count] of Object.entries(confirmed)) {
+            S.opponentReveals[code] = Math.max(count, S.opponentReveals[code] || 0);
+          }
         }
         if (m.type === "GameWin") {
           log(m.player === 0 ? "bot WON" : m.player === 1 ? "bot lost" : "draw");

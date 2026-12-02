@@ -33,6 +33,8 @@ if __name__ == "__main__":
         """Also search at chain response prompts."""
         search_targets: str = ""
         """Collect teacher targets from both seats in a new output directory."""
+        search_nopeek: bool = False
+        """Use the live Nexus search on a board with hidden cards resampled (no peeking)."""
         search_budget: float = 1.5
         """Wall-clock seconds per decision, including policy inference."""
 
