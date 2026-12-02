@@ -550,7 +550,16 @@
     lastLen = len;
     if (stalled >= 2) {
       try { if (window.jQuery) jQuery(":animated").finish(); } catch (e) { /* ignore */ }
-      if (stalled >= 4) { Game.isTaskActive = false; Game.parseNextMessage(); stalled = 0; log("unstuck the message queue"); }
+      // Only force the queue mid-duel after a long stall (~20 s): at duel start
+      // Dueling Nexus legitimately waits several seconds while it builds the
+      // board, and forcing a message then crashed the page (TypeError in
+      // onGameUpdateData, 2026-12-01). Never let an error reach DN's loop.
+      const turn = Game.turn || 0;
+      if (stalled >= 13 && S.inDuel && turn > 0) {
+        stalled = 0;
+        try { Game.isTaskActive = false; Game.parseNextMessage(); log("unstuck the message queue"); }
+        catch (e) { log("unstick failed", String(e)); }
+      }
     }
   }, 1500);
   log("installed; model server", SERVER);
