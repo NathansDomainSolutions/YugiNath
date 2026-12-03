@@ -9,9 +9,13 @@ Each round:
    community ledger and every earlier round, as `community contribute` does)
 2. trains the best model so far on it (train.iterations PPO updates, against
    the opponent decks in train.opponent_decks)
-3. plays the result against the best model, both piloting the champion deck.
-   It becomes the new best only if it wins at least half; otherwise the next
-   round starts from the old best again, on a new problem.
+3. judges the result against the best model, both piloting the champion deck,
+   in two stages (see judge()): 256 games, then 768 more when that is too
+   close to call. It is PROMOTED (new best: chart, GitHub, Dueling Nexus) only
+   when the gain is statistically clear. A candidate that is about as good
+   but not provably better is not thrown away: the next round keeps training
+   it (the "trainee"), so small gains can pile up until they are measurable.
+   A clearly worse one is dropped and training resets to the best.
 4. every --progress-every rounds, plays the best model against the model the
    run started from, so you can see how far it has come
 
@@ -52,6 +56,38 @@ def keep(cfg: dict, path: str) -> Path:
     return final
 
 
+def judge(cfg: dict, deck: Path, cand: str, best: str, seed: int, a) -> tuple[str, dict]:
+    """Two-stage gate. Returns (verdict, eval) with verdict promote | continue | reset.
+
+    Stage 1 (a.eval_games, default 256, SE ~3.1%): a clear win promotes, a clear
+    loss resets. Otherwise stage 2 plays a.confirm_games more (default 768, in
+    chunks of a.eval_games with fresh seeds) and decides on the pooled ~1024
+    games (SE ~1.6%): >= a.promote promotes, >= a.keep_trainee continues.
+    """
+    ev = C.head_to_head(cfg, deck, cand, best, a.eval_games, seed % 1_000_000)
+    wins, games = ev["win_rate"] * a.eval_games, a.eval_games
+    p = ev["win_rate"]
+    print(f"[grind] stage 1: {p:.1%} of {games}", flush=True)
+    if p >= a.fast_promote:
+        return "promote", {**ev, "stage": 1}
+    if p < a.fast_reset:
+        return "reset", {**ev, "stage": 1}
+    left, k = a.confirm_games, 1
+    while left > 0:
+        n = min(a.eval_games, left)
+        e = C.head_to_head(cfg, deck, cand, best, n, (seed + 7919 * k) % 1_000_000)
+        wins += e["win_rate"] * n
+        games += n
+        left -= n
+        k += 1
+    p = wins / games
+    print(f"[grind] stage 2: {p:.1%} of {games}", flush=True)
+    ev = {"opponent": "base_model", "games": games, "win_rate": round(p, 4), "seed": seed, "stage": 2}
+    if p >= a.promote:
+        return "promote", ev
+    return ("continue" if p >= a.keep_trainee else "reset"), ev
+
+
 def grind(cfg: dict, a) -> int:
     from yuginath.train import get_trainer
 
@@ -81,13 +117,19 @@ def grind(cfg: dict, a) -> int:
             if live.exists() and live.resolve() != Path(state["best"]).resolve():
                 print(f"[grind] adopting {live.name[:12]} (learned from Dueling Nexus games)", flush=True)
                 state["best"] = str(live)
+                state["trainee"] = str(live)
+        trainee = state.get("trainee") or state["best"]
+        if not Path(trainee).exists():
+            trainee = state["best"]
         state["round"] += 1
         rnd = state["round"]
         problem = C.pick_problem(used_entries(seeds_file), t)
         with open(seeds_file, "a") as f:  # spent, whatever happens next
             f.write(json.dumps({"seed": problem.seed, "seed_ranges": [list(r) for r in problem.ranges],
                                 "round": rnd}) + "\n")
-        print(f"\n[grind] round {rnd}: seed {problem.seed}, from best {Path(state['best']).name[:12]}", flush=True)
+        src = "best" if trainee == state["best"] else "trainee"
+        print(f"\n[grind] round {rnd}: seed {problem.seed}, from {src} {Path(trainee).name[:12]}"
+              f" (best {Path(state['best']).name[:12]})", flush=True)
         t0 = time.time()
         out = base / "rounds" / f"r{rnd:04d}"
         # Small reward for LP swings early on, fading to none: it helps a young
@@ -97,20 +139,29 @@ def grind(cfg: dict, a) -> int:
             os.environ["YGOENV_LP_SHAPING"] = f"{shaping:.4f}"
             print(f"[grind] LP-swing reward {shaping:.3f}", flush=True)
         try:
-            cand = trainer.train(deck, state["best"], out, problem.seed)
+            cand = trainer.train(deck, trainee, out, problem.seed)
         except RuntimeError as e:
             os.environ.pop("YGOENV_LP_SHAPING", None)
             print(f"[grind] training failed: {e}; trying a new problem", flush=True)
             continue
         os.environ.pop("YGOENV_LP_SHAPING", None)  # judging games use the true reward
         train_s = time.time() - t0
-        ev = C.head_to_head(cfg, deck, cand, state["best"], a.eval_games, problem.seed % 1_000_000)
-        accepted = ev["win_rate"] >= C.MIN_WIN_RATE
-        print(f"[grind] new model won {ev['win_rate']:.1%} against the best; "
-              + ("NEW BEST" if accepted else "kept the old best"), flush=True)
+        try:
+            verdict, ev = judge(cfg, deck, cand, state["best"], problem.seed, a)
+        except RuntimeError as e:
+            print(f"[grind] judging failed: {e}; trying a new problem", flush=True)
+            shutil.rmtree(out, ignore_errors=True)
+            state_file.write_text(json.dumps(state, indent=2))
+            continue
+        accepted = verdict == "promote"
+        print(f"[grind] new model won {ev['win_rate']:.1%} of {ev['games']} against the best; "
+              + {"promote": "NEW BEST", "continue": "not clearly better: keep training it",
+                 "reset": "kept the old best"}[verdict], flush=True)
         if accepted:
             best = keep(cfg, cand)
             state["best"] = str(best)
+            state["trainee"] = str(best)
+            state["streak"] = 0
             state["accepted"] += 1
             nexus = Path("runs/nexus")
             nexus.mkdir(parents=True, exist_ok=True)
@@ -118,15 +169,33 @@ def grind(cfg: dict, a) -> int:
             with open(base / "lineage.jsonl", "a") as f:
                 f.write(json.dumps({"round": rnd, "seed": problem.seed, "seed_ranges": [list(r) for r in problem.ranges],
                                     "model": best.stem, "eval": ev, "iterations": int(t["iterations"])}) + "\n")
+        elif verdict == "continue" and state.get("streak", 0) + 1 >= a.max_trainee_rounds:
+            print(f"[grind] {a.max_trainee_rounds} rounds without a clear gain: back to the best", flush=True)
+            verdict = "reset"
+        if verdict == "continue":
+            state["streak"] = state.get("streak", 0) + 1
+            tdir = base / "trainee"
+            tdir.mkdir(exist_ok=True)
+            for old_t in tdir.glob("*.flax_model"):
+                old_t.unlink()
+            kept = tdir / f"r{rnd:04d}.flax_model"
+            shutil.copy(cand, kept)
+            state["trainee"] = str(kept)
+        else:
+            state["trainee"] = state["best"]
+            state["streak"] = 0
         shutil.rmtree(out, ignore_errors=True)  # kept models live in runs/community/models
 
         vs_start = ""
         if a.progress_every and rnd % a.progress_every == 0 and state["best"] != state["start"]:
-            pe = C.head_to_head(cfg, deck, state["best"], state["start"], a.eval_games, (problem.seed + 1) % 1_000_000)
-            vs_start = pe["win_rate"]
-            print(f"[grind] best model vs the starting model: {vs_start:.1%}", flush=True)
+            try:
+                pe = C.head_to_head(cfg, deck, state["best"], state["start"], a.eval_games, (problem.seed + 1) % 1_000_000)
+                vs_start = pe["win_rate"]
+                print(f"[grind] best model vs the starting model: {vs_start:.1%}", flush=True)
+            except RuntimeError as e:
+                print(f"[grind] progress check failed: {e}", flush=True)
         w.writerow([time.strftime("%Y-%m-%d %H:%M:%S"), rnd, problem.seed, round(train_s), ev["win_rate"],
-                    int(accepted), Path(state["best"]).stem[:12], vs_start])
+                    {"promote": 1, "continue": "c", "reset": 0}[verdict], Path(state["best"]).stem[:12], vs_start])
         log.flush()
         state_file.write_text(json.dumps(state, indent=2))
         done += 1
@@ -136,7 +205,13 @@ def grind(cfg: dict, a) -> int:
 def add_parser(sub) -> None:
     g = sub.add_parser("grind", help="train round after round, keeping only rounds that beat the best model")
     g.add_argument("--rounds", type=int, default=0, help="stop after this many rounds (0: until Ctrl+C)")
-    g.add_argument("--eval-games", type=int, default=256)
+    g.add_argument("--eval-games", type=int, default=256, help="stage-1 games (also the chunk size)")
+    g.add_argument("--confirm-games", type=int, default=768, help="stage-2 extra games when stage 1 is close")
+    g.add_argument("--fast-promote", type=float, default=0.57, help="stage-1 win rate that promotes at once (z~2.2)")
+    g.add_argument("--fast-reset", type=float, default=0.45, help="stage-1 win rate below which the candidate is dropped")
+    g.add_argument("--promote", type=float, default=0.525, help="pooled win rate that promotes (z~1.6 over 1024)")
+    g.add_argument("--max-trainee-rounds", type=int, default=4, help="reset to the best after this many unproven rounds")
+    g.add_argument("--keep-trainee", type=float, default=0.485, help="pooled win rate to keep training the candidate")
     g.add_argument("--lp-shaping", type=float, default=0.1, help="LP-swing reward at round 1")
     g.add_argument("--shaping-rounds", type=int, default=30, help="rounds over which it fades to 0")
     g.add_argument("--progress-every", type=int, default=3, help="measure against the starting model every N rounds")
