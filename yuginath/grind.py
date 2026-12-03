@@ -29,6 +29,9 @@ import csv
 import os
 import json
 import shutil
+import signal
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -54,6 +57,140 @@ def keep(cfg: dict, path: str) -> Path:
     if not final.exists():
         shutil.copy(path, final)
     return final
+
+
+# ---------------------------------------------------------------- look-ahead teacher
+#
+# Expert iteration: while the GPU runs PPO, CPU workers play self-play games with
+# look-ahead (search_battle.py --search-targets) from the same starting model and save
+# the move the search chose at every idle / battle / chain decision. After PPO, the
+# candidate is distilled towards those moves (yuginath/distill.py), and the distilled
+# and plain candidates play each other: the winner goes on to the gate.
+
+def _teacher_session():
+    """Own process group (killed as a unit), and die if the grind dies (watchdog kill -9)."""
+    import ctypes
+    os.setsid()
+    ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+
+
+def kill_stale_teachers(base: Path) -> None:
+    pids = base / "teacher" / "pids"
+    if pids.exists():
+        for line in pids.read_text().split():
+            try:
+                os.killpg(int(line), signal.SIGKILL)
+            except (ProcessLookupError, ValueError, PermissionError):
+                pass
+        pids.unlink()
+
+
+def core_split(workers: int) -> tuple[list[str], str]:
+    """One whole physical core (both SMT threads) per teacher, from the top; the rest for PPO."""
+    cores: dict[int, list[int]] = {}
+    out = subprocess.run(["lscpu", "-p=CPU,CORE"], capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        if line and not line.startswith("#"):
+            cpu, core = map(int, line.split(","))
+            cores.setdefault(core, []).append(cpu)
+    ids = sorted(cores)
+    teach = ids[len(ids) - workers:] if workers else []
+    rest = [c for i in ids if i not in teach for c in cores[i]]
+    return [",".join(map(str, cores[i])) for i in reversed(teach)], ",".join(map(str, sorted(rest)))
+
+
+def start_teachers(cfg: dict, model: str, out: Path, a, seed: int) -> list[subprocess.Popen]:
+    t = cfg["train"]
+    root = Path(t["ygo_agent_dir"]).resolve()
+    python = str(Path(t["python"]).absolute())
+    battle = str(Path(__file__).resolve().parents[1] / "scripts" / "battle.py")
+    env = dict(os.environ, JAX_PLATFORMS="cpu", XLA_PYTHON_CLIENT_PREALLOCATE="false")
+    env.pop("YGOENV_LP_SHAPING", None)
+    out.mkdir(parents=True, exist_ok=True)
+    teach_cpus, _ = core_split(a.search_workers)
+    procs = []
+    for i in range(a.search_workers):
+        cmd = ["taskset", "-c", teach_cpus[i], python, "-u", battle,
+               "--search", "--search-next-turn", "--search-chains", "--search-budget", str(a.search_budget),
+               "--search-targets", str(out / f"w{i}"), "--deck", str(Path(cfg["run"]["champion"]).resolve()),
+               "--code-list-file", str(Path(t["code_list_file"]).resolve()),
+               "--num-embeddings", str(t["num_embeddings"]),
+               "--checkpoint1", str(Path(model).resolve()), "--checkpoint2", str(Path(model).resolve()),
+               "--num-episodes", "2000", "--num-envs", "2000", "--env-threads", "1",
+               "--seed", str((seed + 1000 * i) % 2**31), "--verbose"]
+        log = open(out / f"w{i}.log", "w")
+        procs.append(subprocess.Popen(cmd, cwd=root / "scripts", env=env, stdout=log, stderr=subprocess.STDOUT,
+                                      stdin=subprocess.DEVNULL, preexec_fn=_teacher_session))
+    with open(out.parent / "pids", "a") as f:
+        f.writelines(f"{p.pid}\n" for p in procs)
+    print(f"[grind] look-ahead: {len(procs)} teacher workers on {Path(model).name[:12]}", flush=True)
+    return procs
+
+
+def stop_teachers(procs: list[subprocess.Popen], base: Path | None = None) -> None:
+    for p in procs:
+        try:
+            os.killpg(p.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    deadline = time.time() + 15
+    for p in procs:
+        try:
+            p.wait(timeout=max(0.1, deadline - time.time()))
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    if base is not None and (base / "teacher" / "pids").exists():
+        (base / "teacher" / "pids").unlink()
+
+
+def distill_round(cfg: dict, base: Path, rnd: int, cand: str, a, seed: int) -> tuple[str, dict]:
+    """Distil this and the last few rounds' teacher targets into cand; keep it only if it beats cand."""
+    teach = base / "teacher"
+    dirs = sorted(d for d in teach.glob("r*") if d.is_dir())
+    for old in dirs[:-a.search_keep_rounds]:
+        shutil.rmtree(old, ignore_errors=True)
+    dirs = [str(d) for d in dirs[-a.search_keep_rounds:]]
+    info = {"round": rnd, "targets": 0, "base_match": "", "ab": "", "used": 0}
+    if not dirs:
+        return cand, info
+    out = base / "rounds" / f"r{rnd:04d}" / "distilled.flax_model"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [str(Path(cfg["train"]["python"]).absolute()), "-m", "yuginath.distill", str(Path(cand).resolve()),
+           str(out.resolve()), *[str(Path(d).resolve()) for d in dirs],
+           "--epochs", str(a.distill_epochs), "--lr", str(a.distill_lr), "--seed", str(seed % 100000)]
+    env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1]))
+    env.pop("YGOENV_LP_SHAPING", None)
+    try:
+        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=1800)
+    except subprocess.TimeoutExpired:
+        print("[grind] distillation timed out; using the plain candidate", flush=True)
+        return cand, info
+    last = [l for l in proc.stdout.splitlines() if l.startswith("{")]
+    if proc.returncode != 0 or not last:
+        sys.stderr.write(proc.stdout[-1500:] + proc.stderr[-3000:])
+        print(f"[grind] distillation failed (exit {proc.returncode}); using the plain candidate", flush=True)
+        return cand, info
+    res = json.loads(last[-1])
+    info["targets"] = res["decisions"]
+    info["base_match"] = res.get("base_match", "")
+    if not res.get("out"):
+        return cand, info
+    print(f"[grind] distilled {res['decisions']} searched decisions (network agreed with search "
+          f"{res['base_match']:.1%})", flush=True)
+    try:
+        ev = C.head_to_head(cfg, Path(cfg["run"]["champion"]), str(out), cand, a.eval_games, (seed + 31) % 1_000_000)
+    except RuntimeError as e:
+        print(f"[grind] look-ahead A/B failed: {e}; using the plain candidate", flush=True)
+        return cand, info
+    info["ab"] = ev["win_rate"]
+    use = ev["win_rate"] >= 0.5
+    info["used"] = int(use)
+    print(f"[grind] look-ahead model vs plain PPO model: {ev['win_rate']:.1%} -> "
+          + ("using look-ahead" if use else "using plain PPO"), flush=True)
+    return (str(out) if use else cand), info
 
 
 def judge(cfg: dict, deck: Path, cand: str, best: str, seed: int, a) -> tuple[str, dict]:
@@ -106,6 +243,11 @@ def grind(cfg: dict, a) -> int:
     if new_log:
         w.writerow(["time", "round", "seed", "train_s", "win_vs_best", "accepted", "best", "win_vs_start"])
 
+    kill_stale_teachers(base)
+    if a.search_workers > 0:
+        os.environ["YUGINATH_TRAIN_CPUS"] = core_split(a.search_workers)[1]
+        print(f"[grind] PPO on CPUs {os.environ['YUGINATH_TRAIN_CPUS']}; "
+              f"teachers on {' / '.join(core_split(a.search_workers)[0])}", flush=True)
     done = 0
     while a.rounds == 0 or done < a.rounds:
         # `nexus learn` may have kept a model trained on real Dueling Nexus games since
@@ -138,14 +280,33 @@ def grind(cfg: dict, a) -> int:
         if shaping > 0:
             os.environ["YGOENV_LP_SHAPING"] = f"{shaping:.4f}"
             print(f"[grind] LP-swing reward {shaping:.3f}", flush=True)
+        teachers = []
+        if a.search_workers > 0:
+            os.environ.pop("YGOENV_LP_SHAPING", None)  # teachers play for the real result
+            teachers = start_teachers(cfg, trainee, base / "teacher" / f"r{rnd:04d}", a, problem.seed)
+            if shaping > 0:
+                os.environ["YGOENV_LP_SHAPING"] = f"{shaping:.4f}"
         try:
             cand = trainer.train(deck, trainee, out, problem.seed)
         except RuntimeError as e:
             os.environ.pop("YGOENV_LP_SHAPING", None)
+            stop_teachers(teachers)
             print(f"[grind] training failed: {e}; trying a new problem", flush=True)
             continue
+        finally:
+            stop_teachers(teachers, base if teachers else None)
         os.environ.pop("YGOENV_LP_SHAPING", None)  # judging games use the true reward
         train_s = time.time() - t0
+        if a.search_workers > 0:
+            cand, sinfo = distill_round(cfg, base, rnd, cand, a, problem.seed)
+            slog = base / "search.csv"
+            new_s = not slog.exists()
+            with open(slog, "a", newline="") as f:
+                sw = csv.writer(f)
+                if new_s:
+                    sw.writerow(["time", "round", "targets", "net_agrees_with_search", "lookahead_vs_plain", "used"])
+                sw.writerow([time.strftime("%Y-%m-%d %H:%M:%S"), rnd, sinfo["targets"], sinfo["base_match"],
+                             sinfo["ab"], sinfo["used"]])
         try:
             verdict, ev = judge(cfg, deck, cand, state["best"], problem.seed, a)
         except RuntimeError as e:
@@ -210,6 +371,11 @@ def add_parser(sub) -> None:
     g.add_argument("--fast-promote", type=float, default=0.57, help="stage-1 win rate that promotes at once (z~2.2)")
     g.add_argument("--fast-reset", type=float, default=0.45, help="stage-1 win rate below which the candidate is dropped")
     g.add_argument("--promote", type=float, default=0.525, help="pooled win rate that promotes (z~1.6 over 1024)")
+    g.add_argument("--search-workers", type=int, default=0, help="CPU look-ahead teachers per round (one physical core each; 0: off)")
+    g.add_argument("--search-budget", type=float, default=1.0, help="seconds of look-ahead per teacher decision")
+    g.add_argument("--search-keep-rounds", type=int, default=3, help="distil targets from this many recent rounds")
+    g.add_argument("--distill-epochs", type=int, default=3)
+    g.add_argument("--distill-lr", type=float, default=3e-5)
     g.add_argument("--max-trainee-rounds", type=int, default=4, help="reset to the best after this many unproven rounds")
     g.add_argument("--keep-trainee", type=float, default=0.485, help="pooled win rate to keep training the candidate")
     g.add_argument("--lp-shaping", type=float, default=0.1, help="LP-swing reward at round 1")

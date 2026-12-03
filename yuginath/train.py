@@ -108,6 +108,8 @@ class YgoAgentTrainer:
         if self.s.get("xla_device"):
             env["JAX_PLATFORMS"] = self.s["xla_device"]
         cmd = self.command(deck_path, checkpoint, out_dir, seed)
+        if os.environ.get("YUGINATH_TRAIN_CPUS"):  # grind leaves whole cores to look-ahead teachers
+            cmd = ["taskset", "-c", os.environ["YUGINATH_TRAIN_CPUS"], *cmd]
         print(f"[train] {' '.join(cmd)}", flush=True)
         start = time.time()
         # cleanba hangs instead of exiting when the GPU runs out of memory; give
