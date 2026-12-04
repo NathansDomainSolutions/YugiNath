@@ -1,0 +1,26 @@
+# Azamina LaDR: the user's main deck from 2026-11-30 (DN deck "Azamina LaDR"; decks/azamina.ydk with
+# DN alt-art ids swapped for base ids). Starts from the live Dueling Nexus model (Dracotail-
+# trained), so general play and card-text reading carry over.
+#   python3 -m yuginath --config config/azamina.toml grind
+
+[run]
+name = "azamina"
+champion = "decks/azamina.ydk"
+start_deck = "decks/azamina.ydk"
+runs_dir = "runs"
+
+[pool]
+file = "pools/toon.txt"
+
+[train]
+iterations = 200                   # about 5M steps per round (200 x 96 envs x 128 steps x 2 threads)
+local_num_envs = 96                # was 64; 128 OOMs on the 12 GB 4070 (5.8 GB block), 2026-11-30
+num_actor_threads = 2
+num_minibatches = 32
+learning_rate = 3e-4               # back to normal (user, 2026-11-28 night)
+eval_episodes = 128
+timeout_s = 3600
+opponent_decks = "runs/skystriker/decks"   # Toon pool minus 10 of the 11 RoLaD copies (user, 2026-11-28)
+initial_checkpoint = "runs/community/models/12cc8a8cfd94f127287ac9c2eb92ce0896ca0104ad2ac61a2d006989a53c6b86.flax_model"   # live DN model 2026-11-30 (Dracotail lineage)
+card_text = "pools/card_text_tcg.npy"
+extra_args = ["--local-env-threads", "16", "--log-frequency", "20"]

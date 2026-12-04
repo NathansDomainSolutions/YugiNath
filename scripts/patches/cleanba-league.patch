@@ -1,0 +1,122 @@
+--- scripts/cleanba.py.bak-league	2026-11-30 22:29:00.995829621 -0900
++++ scripts/cleanba.py	2026-11-30 22:29:25.511513175 -0900
+@@ -172,6 +172,10 @@
+ 
+     eval_checkpoint: Optional[str] = None
+     """the path to the model checkpoint to evaluate"""
++    league_checkpoint: Optional[str] = None
++    """league play: a frozen past model that plays the opponent in a fraction of training games"""
++    league_frac: float = 0.0
++    """fraction of each actor's envs whose opponent is the league model (its moves are not trained on)"""
+     local_eval_episodes: int = 128
+     """the number of episodes to evaluate the model"""
+     eval_interval: int = 100
+@@ -230,6 +234,7 @@
+     rewards: list
+     mains: list
+     next_dones: list
++    learns: list
+ 
+ 
+ def create_agent(args, eval=False):
+@@ -336,6 +341,7 @@
+     eval_mode = 'self' if args.eval_checkpoint else 'bot'
+     if eval_mode != 'bot':
+         eval_params = params_queue.get()
++    league_params = params_queue.get() if args.league_checkpoint else None
+ 
+     local_seed = args.real_seed + device_thread_id * args.local_num_envs
+     np.random.seed(local_seed)
+@@ -400,6 +406,22 @@
+         return next_obs, done, main, rstate1, rstate2, action, logits, value, key
+ 
+     @jax.jit
++    def sample_action_league(
++        params, lparams, next_obs, rstate1, rstate2, lrstate1, lrstate2, main, done, league_env, key):
++        # League play: in league envs the opponent (not main) moves with a frozen past
++        # model, which keeps its own RNN state. The current model still runs on every
++        # step so its own states and values stay as in plain self-play.
++        (rstate1, rstate2), logits, value = apply_fn(
++            params, next_obs, (rstate1, rstate2), done, main)[:3]
++        (lrstate1, lrstate2), llogits, _ = apply_fn(
++            lparams, next_obs, (lrstate1, lrstate2), done, main)[:3]
++        value = jnp.squeeze(value, axis=-1)
++        use_league = league_env & ~main
++        logits = jnp.where(use_league[:, None], llogits, logits)
++        action, key = categorical_sample(logits, key)
++        return next_obs, done, main, rstate1, rstate2, lrstate1, lrstate2, action, logits, value, key, ~use_league
++
++    @jax.jit
+     def compute_advantage_carry(
+         next_value, values, rewards, next_dones, mains):
+         return advantage_fn(
+@@ -418,6 +440,8 @@
+     next_to_play = info["to_play"]
+     next_done = np.zeros(args.local_num_envs, dtype=np.bool_)
+     next_rstate1 = next_rstate2 = agent.init_rnn_state(args.local_num_envs)
++    league_rstate1 = league_rstate2 = agent.init_rnn_state(args.local_num_envs)
++    league_env = jnp.asarray(np.arange(args.local_num_envs) < int(round(args.local_num_envs * args.league_frac)))
+ 
+     eval_rstate1 = agent.init_rnn_state(args.local_eval_episodes)
+     eval_rstate2 = eval_agent.init_rnn_state(args.local_eval_episodes)
+@@ -469,9 +493,17 @@
+             main = next_to_play == main_player
+ 
+             inference_time_start = time.time()
+-            cached_next_obs, cached_next_done, cached_main, \
+-                next_rstate1, next_rstate2, action, logits, value, key = sample_action(
+-                params, next_obs, next_rstate1, next_rstate2, main, next_done, key)
++            if league_params is not None:
++                cached_next_obs, cached_next_done, cached_main, \
++                    next_rstate1, next_rstate2, league_rstate1, league_rstate2, \
++                    action, logits, value, key, learns = sample_action_league(
++                    params, league_params, next_obs, next_rstate1, next_rstate2,
++                    league_rstate1, league_rstate2, main, next_done, league_env, key)
++            else:
++                cached_next_obs, cached_next_done, cached_main, \
++                    next_rstate1, next_rstate2, action, logits, value, key = sample_action(
++                    params, next_obs, next_rstate1, next_rstate2, main, next_done, key)
++                learns = np.ones(args.local_num_envs, dtype=np.bool_)
+ 
+             cpu_action = np.array(action)
+             inference_time += time.time() - inference_time_start
+@@ -491,6 +523,7 @@
+                     values=value,
+                     rewards=next_reward,
+                     next_dones=next_done,
++                    learns=learns,
+                 )
+             )
+ 
+@@ -762,6 +795,12 @@
+         with open(args.checkpoint, "rb") as f:
+             variables = flax.serialization.from_bytes(variables, f.read())
+         print(f"loaded checkpoint from {args.checkpoint}")
++    league_variables = None
++    if args.league_checkpoint:
++        with open(args.league_checkpoint, "rb") as f:
++            league_variables = flax.serialization.from_bytes(variables, f.read())
++        print(f"loaded league checkpoint from {args.league_checkpoint} "
++              f"(opponent in {args.league_frac:.0%} of training games)")
+ 
+     tx = optax.MultiSteps(
+         optax.chain(
+@@ -1007,7 +1046,7 @@
+                 switch_or_mains = convert_data(switch)
+             else:
+                 switch_or_mains = b_storage.mains
+-            b_mask = ~b_storage.dones
++            b_mask = ~b_storage.dones & b_storage.learns
+             b_rewards = b_storage.rewards
+ 
+             if args.segment_length is None:
+@@ -1093,6 +1132,9 @@
+             if eval_variables:
+                 params_queues[-1].put(
+                     jax.device_put(eval_variables, actor_device))
++            if league_variables is not None:
++                params_queues[-1].put(
++                    jax.device_put(league_variables, actor_device))
+             actor_thread_id = d_idx * args.num_actor_threads + thread_id             
+             threading.Thread(
+                 target=rollout,

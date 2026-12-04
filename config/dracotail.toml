@@ -1,0 +1,26 @@
+# Dracotail Branded (the user's main deck from 2026-11-28; DN list in decks/dracotail.ydk,
+# alt-art Ash 14558128 swapped for 14558127, which has an engine script). Starts from the
+# best Sky Striker model so general play and card-text reading carry over.
+#   python3 -m yuginath --config config/dracotail.toml grind
+
+[run]
+name = "dracotail"
+champion = "decks/dracotail.ydk"
+start_deck = "decks/dracotail.ydk"
+runs_dir = "runs"
+
+[pool]
+file = "pools/toon.txt"
+
+[train]
+iterations = 300                   # about 5M steps per round
+local_num_envs = 64
+num_actor_threads = 2
+num_minibatches = 32
+learning_rate = 3e-4               # back to normal (user, 2026-11-28 night)
+eval_episodes = 128
+timeout_s = 3600
+opponent_decks = "runs/skystriker/decks"   # Toon pool minus 10 of the 11 RoLaD copies (user, 2026-11-28)
+initial_checkpoint = "runs/community/models/1e836e1532863d77bf4507558a8483373bda5db2c329c7c4258f37d3a77cc810.flax_model"   # best Sky Striker model (round 3, 87.9% vs its start)
+card_text = "pools/card_text_tcg.npy"
+extra_args = ["--local-env-threads", "16", "--log-frequency", "20"]

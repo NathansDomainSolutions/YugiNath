@@ -1,0 +1,46 @@
+diff --git a/ygoai/rl/jax/agent.py b/ygoai/rl/jax/agent.py
+index 51e9192..21f23ef 100644
+--- a/ygoai/rl/jax/agent.py
++++ b/ygoai/rl/jax/agent.py
+@@ -11,6 +11,20 @@ from ygoai.rl.jax.transformer import EncoderLayer, PositionalEncoding, LlamaEnco
+ from ygoai.rl.jax.modules import MLP, GLUMlp, BatchRenorm, make_bin_params, bytes_to_bin, decode_id
+ from ygoai.rl.jax.rwkv import Rwkv6SelfAttention
+ 
++import os
++_CARD_TEXT = None
++
++
++def card_text_table():
++    """Fixed per-card text embeddings (YugiNath), row = card index; None if unset."""
++    global _CARD_TEXT
++    path = os.environ.get("YGO_CARD_TEXT")
++    if not path:
++        return None
++    if _CARD_TEXT is None:
++        _CARD_TEXT = np.load(path).astype(np.float32)
++    return _CARD_TEXT
++
+ 
+ default_embed_init = nn.initializers.uniform(scale=0.001)
+ default_fc_init1 = nn.initializers.uniform(scale=0.001)
+@@ -247,10 +261,18 @@ class Encoder(nn.Module):
+         
+         valid = x_global[:, -1] == 0
+ 
+-        x_id = decode_id(x_cards[:, :, :2].astype(jnp.int32))
+-        x_id = id_embed(x_id)
++        x_idx = decode_id(x_cards[:, :, :2].astype(jnp.int32))
++        x_id = id_embed(x_idx)
+         if self.freeze_id:
+             x_id = jax.lax.stop_gradient(x_id)
++        text = card_text_table()
++        if text is not None:
++            # card text -> same space as the ID embedding; zero-init, so a model
++            # without it plays identically until training finds the text useful
++            assert text.shape[0] == n_embed, (text.shape, n_embed)
++            x_text = jnp.asarray(text)[x_idx].astype(x_id.dtype)
++            x_id = x_id + nn.Dense(embed_dim, use_bias=False, kernel_init=nn.initializers.zeros,
++                                   dtype=self.dtype, param_dtype=self.param_dtype, name='TextProj')(x_text)
+         f_cards_g, f_cards_me, c_mask = card_encoder(x_id, x_cards[:, :, 2:], mask)
+ 
+         # Cards

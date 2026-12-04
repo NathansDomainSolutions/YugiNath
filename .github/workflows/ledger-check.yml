@@ -1,0 +1,25 @@
+# Every pull request that touches the community ledger: append-only, one
+# contribution, continues from the latest model, and never a problem that was
+# already trained. Downloads the new model and checks its sha256.
+name: ledger check
+on:
+  pull_request:
+    paths: ["community/ledger.jsonl"]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Ledger on the target branch
+        run: |
+          git show "origin/${{ github.base_ref }}:community/ledger.jsonl" > /tmp/base-ledger.jsonl 2>/dev/null \
+            || true > /tmp/base-ledger.jsonl
+      - name: Check the ledger
+        run: python -m yuginath community check community/ledger.jsonl --base /tmp/base-ledger.jsonl --download --repo "${{ github.repository }}"

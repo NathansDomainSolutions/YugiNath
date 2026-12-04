@@ -1,0 +1,26 @@
+# Sky Striker (decks/skystriker.ydk, DN deck "YugiNath Sky Striker"): the user's main deck again
+# from 2026-11-30, trained from the old Sky Striker best 1e836e15 (beat the newer 64282b8d489f
+# 79.3% on this deck). config/skystriker.toml is the older Sky Striker run it came from.
+#   python3 -m yuginath --config config/striker.toml grind
+
+[run]
+name = "striker"
+champion = "decks/skystriker.ydk"
+start_deck = "decks/skystriker.ydk"
+runs_dir = "runs"
+
+[pool]
+file = "pools/toon.txt"
+
+[train]
+iterations = 300                   # about 5M steps per round (300 x 64 envs x 128 steps x 2 threads)
+local_num_envs = 64                # bf16+128 envs stalled (no progress in 7 min, 2026-11-30); f32 64 is proven ~4.6k SPS
+num_actor_threads = 2
+num_minibatches = 32
+learning_rate = 3e-4
+eval_episodes = 128
+timeout_s = 3600
+opponent_decks = "runs/meta/decks"   # 2026-12-01: 35 current YGOPRODeck tournament lists (Angelechy x3, Elfnote x3, Dogmatika Regenesis, Exodia x2, ...) + Haven SkyStriker/Toon/Dracotail/Azamina x6, Maliss/Unchained at standard weight
+initial_checkpoint = "runs/community/models/1e836e1532863d77bf4507558a8483373bda5db2c329c7c4258f37d3a77cc810.flax_model"   # old Sky Striker best: beat 64282b8d489f 79.3% on Sky Striker (256 games, 2026-11-30)
+card_text = "pools/card_text_tcg.npy"
+extra_args = ["--local-env-threads", "16", "--log-frequency", "20"]

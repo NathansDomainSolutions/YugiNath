@@ -1,0 +1,26 @@
+# Unchained (decks/unchained.ydk, the user's ydke from 2026-11-30; alt-art Ash 14558128 ->
+# 14558127). The user's main deck from 2026-11-30, played by the card-text model line
+# (Sky Striker -> Dracotail -> DN-learned 12cc8a8cfd94).
+#   python3 -m yuginath --config config/unchained.toml grind
+
+[run]
+name = "unchained"
+champion = "decks/unchained.ydk"
+start_deck = "decks/unchained.ydk"
+runs_dir = "runs"
+
+[pool]
+file = "pools/toon.txt"
+
+[train]
+iterations = 150                   # about 5M steps per round (150 x 128 envs x 128 steps x 2 threads)
+local_num_envs = 128               # bf16 halves activation memory; 128 OOMed in f32 (2026-11-30)
+num_actor_threads = 2
+num_minibatches = 32
+learning_rate = 3e-4
+eval_episodes = 128
+timeout_s = 3600
+opponent_decks = "runs/skystriker/decks"   # Toon pool minus 10 of the 11 RoLaD copies (user, 2026-11-28)
+initial_checkpoint = "runs/community/models/12cc8a8cfd94f127287ac9c2eb92ce0896ca0104ad2ac61a2d006989a53c6b86.flax_model"   # best model 2026-11-30
+card_text = "pools/card_text_tcg.npy"
+extra_args = ["--local-env-threads", "16", "--log-frequency", "20", "--bfloat16"]   # mixed precision: bf16 compute, f32 params

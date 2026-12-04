@@ -1,0 +1,47 @@
+# After a contribution is merged, copy its model into this repo's
+# "community-models" release, named by sha256, so it doesn't depend on the
+# contributor's fork staying up. `community contribute` downloads from here first.
+name: publish community models
+on:
+  push:
+    paths: ["community/ledger.jsonl"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: ledger-publish
+jobs:
+  publish:
+    # Only what's merged: contribution branches pushed to this repo don't count.
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check the ledger
+        run: python -m yuginath community check community/ledger.jsonl
+      - name: Mirror models
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh release view community-models --repo "$REPO" >/dev/null 2>&1 || \
+            gh release create community-models --repo "$REPO" --title "Community models" \
+              --notes "Every model accepted into community/ledger.jsonl, named by its sha256."
+          have=$(gh release view community-models --repo "$REPO" --json assets -q '.assets[].name')
+          python - <<'PY' > /tmp/missing.tsv
+          import json
+          for line in open("community/ledger.jsonl"):
+              if line.strip():
+                  e = json.loads(line)
+                  print(f"{e['model']}\t{e['model_url']}")
+          PY
+          mkdir -p /tmp/models
+          while IFS=$'\t' read -r sha url; do
+            name="$sha.flax_model"
+            if grep -qx "$name" <<<"$have"; then continue; fi
+            curl -fL --max-filesize 209715200 -o "/tmp/models/$name" "$url"
+            echo "$sha  /tmp/models/$name" | sha256sum -c -
+            gh release upload community-models "/tmp/models/$name" --repo "$REPO"
+          done < /tmp/missing.tsv

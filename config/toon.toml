@@ -1,0 +1,25 @@
+# Long training for the Toon deck on one GPU: the full TCG card vocabulary, and
+# every game against a random deck from runs/toon/decks (ygo-agent's 31 tested
+# decks, the old Blue-Eyes champion and Toon itself), in a random seat.
+#   python3 -m yuginath --config config/toon.toml grind
+
+[run]
+name = "toon"
+champion = "decks/champion.ydk"
+start_deck = "decks/start/Toon_duelingnexus.ydk"
+runs_dir = "runs"
+
+[pool]
+file = "pools/toon.txt"
+
+[train]
+iterations = 300                 # PPO updates per round: 300 x 16,384 steps, about 5M steps
+local_num_envs = 64
+num_actor_threads = 2
+num_minibatches = 32               # 512 samples each: fits next to the desktop's VRAM
+learning_rate = 1e-4               # near optimal now: smaller steps (was 4e-4)
+eval_episodes = 128
+timeout_s = 3600                 # give up on a round after an hour (normally ~15 min)              # games against ygo-agent's greedy bot at the end of each round
+opponent_decks = "runs/toon/decks"
+initial_checkpoint = "runs/toon/start-16k.flax_model"
+extra_args = ["--local-env-threads", "16", "--log-frequency", "20"]
