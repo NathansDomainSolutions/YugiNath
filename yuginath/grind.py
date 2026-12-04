@@ -108,9 +108,22 @@ def start_teachers(cfg: dict, model: str, out: Path, a, seed: int) -> list[subpr
     env.pop("YGOENV_LP_SHAPING", None)
     out.mkdir(parents=True, exist_ok=True)
     teach_cpus, _ = core_split(a.search_workers)
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+    if a.search_gpu:  # batched teacher (yuginath/teacher.py): network on the GPU, small memory cap
+        env.pop("JAX_PLATFORMS", None)
+        env["XLA_PYTHON_CLIENT_MEM_FRACTION"] = ".12"
     procs = []
     for i in range(a.search_workers):
-        cmd = ["taskset", "-c", teach_cpus[i], python, "-u", battle,
+        if a.search_gpu:
+            cmd = ["taskset", "-c", teach_cpus[i], python, "-u", "-m", "yuginath.teacher",
+                   str(Path(model).resolve()), str(out / f"w{i}"),
+                   "--deck", str(Path(cfg["run"]["champion"]).resolve()),
+                   "--opponents", str(Path(t["opponent_decks"]).resolve()) if t.get("opponent_decks") else "",
+                   "--code-list-file", str(Path(t["code_list_file"]).resolve()),
+                   "--num-embeddings", str(t["num_embeddings"]), "--games", str(a.search_games),
+                   "--seed", str((seed + 1000 * i) % 2**31)]
+        else:
+            cmd = ["taskset", "-c", teach_cpus[i], python, "-u", battle,
                "--search", "--search-next-turn", "--search-chains", "--search-budget", str(a.search_budget),
                "--search-targets", str(out / f"w{i}"), "--deck", str(Path(cfg["run"]["champion"]).resolve()),
                "--code-list-file", str(Path(t["code_list_file"]).resolve()),
@@ -133,7 +146,7 @@ def stop_teachers(procs: list[subprocess.Popen], base: Path | None = None) -> No
             os.killpg(p.pid, signal.SIGTERM)
         except ProcessLookupError:
             pass
-    deadline = time.time() + 15
+    deadline = time.time() + 60  # teachers save unfinished games' decisions on SIGTERM
     for p in procs:
         try:
             p.wait(timeout=max(0.1, deadline - time.time()))
@@ -283,7 +296,7 @@ def grind(cfg: dict, a) -> int:
         teachers = []
         if a.search_workers > 0:
             os.environ.pop("YGOENV_LP_SHAPING", None)  # teachers play for the real result
-            teachers = start_teachers(cfg, trainee, base / "teacher" / f"r{rnd:04d}", a, problem.seed)
+            teachers = start_teachers(cfg, trainee, (base / "teacher" / f"r{rnd:04d}").resolve(), a, problem.seed)
             if shaping > 0:
                 os.environ["YGOENV_LP_SHAPING"] = f"{shaping:.4f}"
         try:
@@ -372,6 +385,8 @@ def add_parser(sub) -> None:
     g.add_argument("--fast-reset", type=float, default=0.45, help="stage-1 win rate below which the candidate is dropped")
     g.add_argument("--promote", type=float, default=0.525, help="pooled win rate that promotes (z~1.6 over 1024)")
     g.add_argument("--search-workers", type=int, default=0, help="CPU look-ahead teachers per round (one physical core each; 0: off)")
+    g.add_argument("--search-gpu", type=int, default=1, help="1: batched GPU teacher (teacher.py); 0: CPU battle.py teachers")
+    g.add_argument("--search-games", type=int, default=64, help="games each GPU teacher plays at once")
     g.add_argument("--search-budget", type=float, default=1.0, help="seconds of look-ahead per teacher decision")
     g.add_argument("--search-keep-rounds", type=int, default=3, help="distil targets from this many recent rounds")
     g.add_argument("--distill-epochs", type=int, default=3)
