@@ -13,45 +13,47 @@
 <line x1="60" x2="740" y1="211.8" y2="211.8" stroke="#888" stroke-dasharray="6 4"/><text x="736" y="206.8" text-anchor="end" fill="#555">Haven (guess: bot is 0-6 vs him on Dueling Nexus)</text>
 <line x1="60" x2="740" y1="93.6" y2="93.6" stroke="#888" stroke-dasharray="6 4"/><text x="736" y="88.6" text-anchor="end" fill="#555">Joshua Schmidt (very rough guess)</text>
 <line x1="60" x2="740" y1="66.4" y2="66.4" stroke="#888" stroke-dasharray="6 4"/><text x="736" y="61.4" text-anchor="end" fill="#555">Jesse Kotton (very rough guess)</text>
-<line x1="60.0" y1="330.0" x2="94.0" y2="283.7" stroke="#2a7de1" stroke-width="3"/>
-<line x1="94.0" y1="283.7" x2="128.0" y2="271.7" stroke="#2a7de1" stroke-width="3"/>
-<line x1="128.0" y1="271.7" x2="162.0" y2="267.7" stroke="#2a7de1" stroke-width="3"/>
-<line x1="162.0" y1="267.7" x2="196.0" y2="261.8" stroke="#2f9e44" stroke-width="3"/>
-<line x1="196.0" y1="261.8" x2="230.0" y2="253.9" stroke="#2f9e44" stroke-width="3"/>
-<line x1="230.0" y1="253.9" x2="264.0" y2="249.4" stroke="#2f9e44" stroke-width="3"/>
-<line x1="264.0" y1="249.4" x2="298.0" y2="246.5" stroke="#2f9e44" stroke-width="3"/>
-<line x1="298.0" y1="246.5" x2="332.0" y2="240.5" stroke="#2f9e44" stroke-width="3"/>
-<line x1="332.0" y1="240.5" x2="366.0" y2="235.6" stroke="#2f9e44" stroke-width="3"/>
-<line x1="366.0" y1="235.6" x2="400.0" y2="229.6" stroke="#2f9e44" stroke-width="3"/>
-<line x1="400.0" y1="229.6" x2="434.0" y2="223.2" stroke="#2f9e44" stroke-width="3"/>
-<line x1="434.0" y1="223.2" x2="468.0" y2="220.7" stroke="#2f9e44" stroke-width="3"/>
-<line x1="468.0" y1="220.7" x2="502.0" y2="213.3" stroke="#2f9e44" stroke-width="3"/>
-<line x1="502.0" y1="213.3" x2="536.0" y2="208.3" stroke="#2f9e44" stroke-width="3"/>
-<line x1="536.0" y1="208.3" x2="570.0" y2="204.9" stroke="#2f9e44" stroke-width="3"/>
-<line x1="570.0" y1="204.9" x2="604.0" y2="199.7" stroke="#2f9e44" stroke-width="3"/>
-<line x1="604.0" y1="199.7" x2="638.0" y2="190.2" stroke="#2f9e44" stroke-width="3"/>
-<line x1="638.0" y1="190.2" x2="672.0" y2="185.5" stroke="#2f9e44" stroke-width="3"/>
-<line x1="672.0" y1="185.5" x2="706.0" y2="181.8" stroke="#2f9e44" stroke-width="3"/>
-<line x1="706.0" y1="181.8" x2="740.0" y2="174.0" stroke="#2f9e44" stroke-width="3"/>
+<line x1="60.0" y1="330.0" x2="92.4" y2="283.7" stroke="#2a7de1" stroke-width="3"/>
+<line x1="92.4" y1="283.7" x2="124.8" y2="271.7" stroke="#2a7de1" stroke-width="3"/>
+<line x1="124.8" y1="271.7" x2="157.1" y2="267.7" stroke="#2a7de1" stroke-width="3"/>
+<line x1="157.1" y1="267.7" x2="189.5" y2="261.8" stroke="#2f9e44" stroke-width="3"/>
+<line x1="189.5" y1="261.8" x2="221.9" y2="253.9" stroke="#2f9e44" stroke-width="3"/>
+<line x1="221.9" y1="253.9" x2="254.3" y2="249.4" stroke="#2f9e44" stroke-width="3"/>
+<line x1="254.3" y1="249.4" x2="286.7" y2="246.5" stroke="#2f9e44" stroke-width="3"/>
+<line x1="286.7" y1="246.5" x2="319.0" y2="240.5" stroke="#2f9e44" stroke-width="3"/>
+<line x1="319.0" y1="240.5" x2="351.4" y2="235.6" stroke="#2f9e44" stroke-width="3"/>
+<line x1="351.4" y1="235.6" x2="383.8" y2="229.6" stroke="#2f9e44" stroke-width="3"/>
+<line x1="383.8" y1="229.6" x2="416.2" y2="223.2" stroke="#2f9e44" stroke-width="3"/>
+<line x1="416.2" y1="223.2" x2="448.6" y2="220.7" stroke="#2f9e44" stroke-width="3"/>
+<line x1="448.6" y1="220.7" x2="481.0" y2="213.3" stroke="#2f9e44" stroke-width="3"/>
+<line x1="481.0" y1="213.3" x2="513.3" y2="208.3" stroke="#2f9e44" stroke-width="3"/>
+<line x1="513.3" y1="208.3" x2="545.7" y2="204.9" stroke="#2f9e44" stroke-width="3"/>
+<line x1="545.7" y1="204.9" x2="578.1" y2="199.7" stroke="#2f9e44" stroke-width="3"/>
+<line x1="578.1" y1="199.7" x2="610.5" y2="190.2" stroke="#2f9e44" stroke-width="3"/>
+<line x1="610.5" y1="190.2" x2="642.9" y2="185.5" stroke="#2f9e44" stroke-width="3"/>
+<line x1="642.9" y1="185.5" x2="675.2" y2="181.8" stroke="#2f9e44" stroke-width="3"/>
+<line x1="675.2" y1="181.8" x2="707.6" y2="174.0" stroke="#2f9e44" stroke-width="3"/>
+<line x1="707.6" y1="174.0" x2="740.0" y2="170.0" stroke="#2f9e44" stroke-width="3"/>
 <circle cx="60.0" cy="330.0" r="4" fill="#333"/>
-<circle cx="94.0" cy="283.7" r="4" fill="#2a7de1"/>
-<circle cx="128.0" cy="271.7" r="4" fill="#2a7de1"/>
-<circle cx="162.0" cy="267.7" r="4" fill="#2a7de1"/>
-<circle cx="196.0" cy="261.8" r="4" fill="#2f9e44"/>
-<circle cx="230.0" cy="253.9" r="4" fill="#2f9e44"/>
-<circle cx="264.0" cy="249.4" r="4" fill="#2f9e44"/>
-<circle cx="298.0" cy="246.5" r="4" fill="#2f9e44"/>
-<circle cx="332.0" cy="240.5" r="4" fill="#2f9e44"/>
-<circle cx="366.0" cy="235.6" r="4" fill="#2f9e44"/>
-<circle cx="400.0" cy="229.6" r="4" fill="#2f9e44"/>
-<circle cx="434.0" cy="223.2" r="4" fill="#2f9e44"/>
-<circle cx="468.0" cy="220.7" r="4" fill="#2f9e44"/>
-<circle cx="502.0" cy="213.3" r="4" fill="#2f9e44"/>
-<circle cx="536.0" cy="208.3" r="4" fill="#2f9e44"/>
-<circle cx="570.0" cy="204.9" r="4" fill="#2f9e44"/>
-<circle cx="604.0" cy="199.7" r="4" fill="#2f9e44"/>
-<circle cx="638.0" cy="190.2" r="4" fill="#2f9e44"/>
-<circle cx="672.0" cy="185.5" r="4" fill="#2f9e44"/>
-<circle cx="706.0" cy="181.8" r="4" fill="#2f9e44"/>
-<circle cx="740.0" cy="174.0" r="4" fill="#2f9e44"/>
+<circle cx="92.4" cy="283.7" r="4" fill="#2a7de1"/>
+<circle cx="124.8" cy="271.7" r="4" fill="#2a7de1"/>
+<circle cx="157.1" cy="267.7" r="4" fill="#2a7de1"/>
+<circle cx="189.5" cy="261.8" r="4" fill="#2f9e44"/>
+<circle cx="221.9" cy="253.9" r="4" fill="#2f9e44"/>
+<circle cx="254.3" cy="249.4" r="4" fill="#2f9e44"/>
+<circle cx="286.7" cy="246.5" r="4" fill="#2f9e44"/>
+<circle cx="319.0" cy="240.5" r="4" fill="#2f9e44"/>
+<circle cx="351.4" cy="235.6" r="4" fill="#2f9e44"/>
+<circle cx="383.8" cy="229.6" r="4" fill="#2f9e44"/>
+<circle cx="416.2" cy="223.2" r="4" fill="#2f9e44"/>
+<circle cx="448.6" cy="220.7" r="4" fill="#2f9e44"/>
+<circle cx="481.0" cy="213.3" r="4" fill="#2f9e44"/>
+<circle cx="513.3" cy="208.3" r="4" fill="#2f9e44"/>
+<circle cx="545.7" cy="204.9" r="4" fill="#2f9e44"/>
+<circle cx="578.1" cy="199.7" r="4" fill="#2f9e44"/>
+<circle cx="610.5" cy="190.2" r="4" fill="#2f9e44"/>
+<circle cx="642.9" cy="185.5" r="4" fill="#2f9e44"/>
+<circle cx="675.2" cy="181.8" r="4" fill="#2f9e44"/>
+<circle cx="707.6" cy="174.0" r="4" fill="#2f9e44"/>
+<circle cx="740.0" cy="170.0" r="4" fill="#2f9e44"/>
 <text x="400.0" y="368" text-anchor="middle" fill="#666">kept rounds (blue: first run, green: current run) - Elo vs the starting model; dashed lines are guesses</text></svg>
