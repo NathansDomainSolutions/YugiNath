@@ -584,5 +584,20 @@
       return prevError.apply(this, arguments);
     };
   }
+  // Going first or second. DN shows #game-rps-first / #game-rps-second (images, not
+  // buttons) to whoever chooses, and an unanswered choice ended up going first. Sky Striker
+  // goes second (it breaks boards; turn-1 boards died to Ash, 2026-12-03), so answer it
+  // directly. window.YUGINATH_GO_FIRST = true flips it.
+  setInterval(() => {
+    try {
+      const pick = document.querySelector("#game-rps-second");
+      if (!S.enabled || !pick || !pick.offsetParent || pick.dataset.ynDone) return;
+      pick.dataset.ynDone = "1";
+      const first = !!window.YUGINATH_GO_FIRST;
+      Game.sendStartingPlayer(first);
+      log("chose to go", first ? "first" : "second");
+      $("#game-rps-first,#game-rps-second,#game-rps-random").hide();
+    } catch (e) { log("first/second choice failed", String(e)); }
+  }, 300);
   log("installed; model server", SERVER);
 })();
