@@ -310,7 +310,10 @@ class Teacher:
                 st = tuple(np.stack([r[1][i] for r in chunk]) for i in range(len(chunk[0][1])))
                 ns, probs, values = self.predict(obs, st)
                 for i in range(min(BUCKETS[-1], len(rows) - s)):
-                    results.append((tuple(x[i] for x in ns), probs[i], values[i]))
+                    # Copy the row: a view (x[i]) keeps the whole batch array (up to 512 rows,
+                    # ~2 MB) alive for as long as the game holds the state; that was the
+                    # "leak" (~0.4 GB/min per teacher, 2026-12-03).
+                    results.append((tuple(np.array(x[i]) for x in ns), probs[i].copy(), float(values[i])))
             self.rows += len(rows)
             k = 0
             for gi in range(len(games)):
