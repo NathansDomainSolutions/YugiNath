@@ -18,8 +18,13 @@ Saved per game (game-NNNNN.npz, written atomically), one row per searched decisi
   policy) and `root_value` (its value estimate). distill.py builds soft policy targets and
   value targets from them.
 
-The search sees the true engine state (opponent's hand, the deck order): the student never
-does, and every gate is played without it.
+--worlds 0 (default): the search sees the true engine state (opponent's hand, deck order).
+--worlds N: no peeking. Each candidate is scored over N sampled worlds built from what the actor
+could see (yuginath/nopeek.py + nexus_search.py): the opponent's hidden cards are guessed from
+revealed cards and the meta pool, both decks are reshuffled, and the opponent's network memory is
+reset (the real one encodes its hand). Fair targets, and it averages over the luck of draws;
+about N times the network work per search. The student never sees hidden cards either way, and
+every gate is played without them.
 
     cd external/ygo-agent/scripts && python -m yuginath.teacher CKPT OUT --deck D --opponents DIR
 """
@@ -27,6 +32,7 @@ does, and every gate is played without it.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import os
 import random
 import signal
@@ -112,6 +118,10 @@ class Teacher:
         sample = sample_duel.obs
         sample_duel.close()
         self.predict, self.init_row = _load(a.checkpoint, sample, a.num_embeddings)
+        self.worlds = a.worlds
+        if self.worlds:
+            from yuginath.nexus_search import MetaPool
+            self.pool = MetaPool(Path(a.opponents) if a.opponents else Path(a.deck).parent)
         self.out = Path(a.out)
         self.out.mkdir(parents=True, exist_ok=True)
         self.saved = self.decisions = self.rows = 0
@@ -128,6 +138,7 @@ class Teacher:
         decks = ("zz_champion", opp) if rng.random() < 0.5 else (opp, "zz_champion")
         duel = self.new_from_history(seed, decks, ())
         states = [self.init_row, self.init_row]
+        revealed = [Counter(), Counter()]
         try:
             while not duel.done:
                 actor = duel.to_play
@@ -148,10 +159,16 @@ class Teacher:
                         w = mix[rest] / mix[rest].sum()
                         cands.append(int(rng.choice(rest, p=w)))
                     branches = []
-                    for c in cands:
-                        b = self.new_from_history(seed, decks, duel._responses)
-                        b.step(int(c))
-                        branches.append(_Candidate(b, list(states), int(c)))
+                    if self.worlds:
+                        branches, cands = self._worlds(duel, actor, cands, priors, states, revealed, rng)
+                        if not branches:
+                            duel.step(action)
+                            continue
+                    else:
+                        for c in cands:
+                            b = self.new_from_history(seed, decks, duel._responses)
+                            b.step(int(c))
+                            branches.append(_Candidate(b, list(states), int(c)))
                     try:
                         while True:
                             pending = []
@@ -180,10 +197,14 @@ class Teacher:
                         for c in branches:
                             c.duel.close()
                     q = np.full(NUM_OPTIONS, np.nan, np.float32)
-                    for c in branches:
-                        q[c.action] = c.score
-                    acts = np.array([c.action for c in branches])
-                    scores = np.array([c.score for c in branches]) + PRIOR_WEIGHT * priors[acts]
+                    sums, counts = {}, {}
+                    for c in branches:  # mean over worlds (one world when peeking)
+                        sums[c.action] = sums.get(c.action, 0.0) + c.score
+                        counts[c.action] = counts.get(c.action, 0) + 1
+                    acts = np.array(sorted(sums))
+                    mean = np.array([sums[x] / counts[x] for x in acts])
+                    q[acts] = mean
+                    scores = mean + PRIOR_WEIGHT * priors[acts]
                     action = int(acts[int(np.argmax(scores))])
                     onehot = np.zeros(NUM_OPTIONS, np.float32)
                     onehot[action] = 1.0
@@ -191,6 +212,52 @@ class Teacher:
                 duel.step(action)
         finally:
             duel.close()
+
+    def _worlds(self, duel, actor, cands, priors, states, revealed, rng):
+        """Candidates rolled out in self.worlds sampled worlds (no peeking). Only worlds where every
+        candidate could be rebuilt count, so all candidates share one denominator."""
+        from yuginath.lookahead import CHAIN, _Candidate, _message
+        from yuginath.nexus_search import _match, free_chain_window
+        from yuginath.nopeek import visible_position
+        from yuginath.replay import PuzzleDuel
+
+        chain = _message(duel) == CHAIN
+        position, opp_public = visible_position(duel._duel.dump_position(), actor, chain)
+        revealed[actor] |= opp_public
+        native = duel._duel.position_actions()
+        cands = list(cands)
+        if chain:
+            if not free_chain_window(position, None if duel._duel.has_open_chain() else ()):
+                return [], cands
+            skip = next((i for i, x in enumerate(native) if x[0] == 9), None)
+            if skip is None:
+                return [], cands
+            if skip not in cands:
+                cands[-1] = skip
+        roots = [(int(i), *native[i]) for i in cands]
+        beliefs = self.pool.beliefs(revealed[actor])
+        wstates = [self.init_row, self.init_row]  # the opponent's real memory would leak its hand
+        wstates[actor] = states[actor]
+        branches = []
+        for _ in range(self.worlds):
+            made = []
+            try:
+                cards = position.sample(self.pool, beliefs, rng)
+                wseed = int(rng.integers(2**32))
+                for root in roots:
+                    d = PuzzleDuel(wseed, cards, position.lp, position.turn, position.turn_player,
+                                   position.phase, actor, position.chain, None)
+                    made.append(d)
+                    act = _match(root, d.actions())
+                    if act is None:
+                        raise ValueError("no match")
+                    d.step(act)
+            except (ValueError, RuntimeError):
+                for d in made:
+                    d.close()
+                continue
+            branches += [_Candidate(d, list(wstates), root[0]) for d, root in zip(made, roots)]
+        return branches, cands
 
     def save(self, ex):
         if not ex:
@@ -269,6 +336,7 @@ def main(argv=None) -> int:
     p.add_argument("--games", type=int, default=64, help="games played at once")
     p.add_argument("--max-games", type=int, default=0, help="stop after this many (0: until killed)")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--worlds", type=int, default=0, help="0: search sees hidden cards; N: N sampled worlds, no peeking")
     a = p.parse_args(argv)
     if not Path("script").is_dir():
         raise SystemExit("run from external/ygo-agent/scripts (card scripts)")

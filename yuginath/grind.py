@@ -112,6 +112,7 @@ def start_teachers(cfg: dict, model: str, out: Path, a, seed: int) -> list[subpr
     if a.search_gpu:  # batched teacher (yuginath/teacher.py): network on the GPU, small memory cap
         env.pop("JAX_PLATFORMS", None)
         env["XLA_PYTHON_CLIENT_MEM_FRACTION"] = ".12"
+    worlds = [int(x) for x in str(a.search_worlds).split(",")]
     procs = []
     for i in range(a.search_workers):
         if a.search_gpu:
@@ -121,7 +122,7 @@ def start_teachers(cfg: dict, model: str, out: Path, a, seed: int) -> list[subpr
                    "--opponents", str(Path(t["opponent_decks"]).resolve()) if t.get("opponent_decks") else "",
                    "--code-list-file", str(Path(t["code_list_file"]).resolve()),
                    "--num-embeddings", str(t["num_embeddings"]), "--games", str(a.search_games),
-                   "--seed", str((seed + 1000 * i) % 2**31)]
+                   "--worlds", str(worlds[i % len(worlds)]), "--seed", str((seed + 1000 * i) % 2**31)]
         else:
             cmd = ["taskset", "-c", teach_cpus[i], python, "-u", battle,
                "--search", "--search-next-turn", "--search-chains", "--search-budget", str(a.search_budget),
@@ -136,7 +137,8 @@ def start_teachers(cfg: dict, model: str, out: Path, a, seed: int) -> list[subpr
                                       stdin=subprocess.DEVNULL, preexec_fn=_teacher_session))
     with open(out.parent / "pids", "a") as f:
         f.writelines(f"{p.pid}\n" for p in procs)
-    print(f"[grind] look-ahead: {len(procs)} teacher workers on {Path(model).name[:12]}", flush=True)
+    print(f"[grind] look-ahead: {len(procs)} teacher workers on {Path(model).name[:12]}"
+          + (f" (worlds per worker {a.search_worlds}; 0 = sees hidden cards)" if a.search_gpu else ""), flush=True)
     return procs
 
 
@@ -386,6 +388,8 @@ def add_parser(sub) -> None:
     g.add_argument("--promote", type=float, default=0.525, help="pooled win rate that promotes (z~1.6 over 1024)")
     g.add_argument("--search-workers", type=int, default=0, help="CPU look-ahead teachers per round (one physical core each; 0: off)")
     g.add_argument("--search-gpu", type=int, default=1, help="1: batched GPU teacher (teacher.py); 0: CPU battle.py teachers")
+    g.add_argument("--search-worlds", default="0,4",
+                   help="per GPU teacher: 0 = search sees hidden cards, N = N sampled worlds (no peeking)")
     g.add_argument("--search-games", type=int, default=64, help="games each GPU teacher plays at once")
     g.add_argument("--search-budget", type=float, default=1.0, help="seconds of look-ahead per teacher decision")
     g.add_argument("--search-keep-rounds", type=int, default=3, help="distil targets from this many recent rounds")
