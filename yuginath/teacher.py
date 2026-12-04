@@ -92,6 +92,10 @@ def _stack_obs(rows):
     return {k: (np.concatenate([r[k] for r in rows]) if rows[0][k] is not None else None) for k in keys}
 
 
+class MemoryRecycle(Exception):
+    pass
+
+
 class Teacher:
     def __init__(self, a):
         from yuginath.lookahead import SearchOptions
@@ -125,6 +129,7 @@ class Teacher:
         self.out = Path(a.out)
         self.out.mkdir(parents=True, exist_ok=True)
         self.saved = self.decisions = self.rows = 0
+        self.tag = f"{os.getpid()}-{a.seed % 100000:05d}"  # unique across in-place restarts
         self.t0 = time.time()
 
     # ------------------------------------------------------------------ one game
@@ -271,8 +276,8 @@ class Teacher:
         arrays.update({f"carry_{i}": np.stack([s[i] for s in states]) for i in range(len(states[0]))})
         arrays.update(targets=np.stack(targets), q=np.stack(q), prior=np.stack(prior),
                       root_value=np.array(value, np.float32))
-        path = self.out / f"game-{self.saved:05d}.npz"
-        tmp = self.out / f".tmp-{self.saved:05d}.npz"
+        path = self.out / f"game-{self.tag}-{self.saved:05d}.npz"
+        tmp = self.out / f".tmp-{self.tag}-{self.saved:05d}.npz"
         np.savez_compressed(tmp, **arrays)
         os.replace(tmp, path)
         self.saved += 1
@@ -323,6 +328,9 @@ class Teacher:
                     games[gi], self.live[gi], waiting[gi] = self._new(seeds)
             if time.time() - last > 60:
                 last = time.time()
+                rss_gb = int(open("/proc/self/statm").read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 2**30
+                if rss_gb > a.max_rss_gb:  # leaks ~0.4 GB/min (2026-12-03): recycle before the OOM killer does
+                    raise MemoryRecycle(rss_gb)
                 dt = time.time() - self.t0
                 print(f"[teacher] {self.saved} games, {self.decisions} searched decisions, "
                       f"{self.decisions / dt * 60:.0f}/min, {self.rows / dt:.0f} positions/s", flush=True)
@@ -340,6 +348,7 @@ def main(argv=None) -> int:
     p.add_argument("--games", type=int, default=64, help="games played at once")
     p.add_argument("--max-games", type=int, default=0, help="stop after this many (0: until killed)")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--max-rss-gb", type=float, default=4.5, help="save and restart in place above this RAM use")
     p.add_argument("--worlds", type=int, default=0, help="0: search sees hidden cards; N: N sampled worlds, no peeking")
     a = p.parse_args(argv)
     if not Path("script").is_dir():
@@ -347,14 +356,26 @@ def main(argv=None) -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     t = Teacher(a)
     print(f"[teacher] ready: {a.games} games at once, {len(t.opponents)} opponent decks", flush=True)
+    recycle = None
     try:
         t.run()
     except SystemExit:
         pass
+    except MemoryRecycle as e:
+        recycle = e
     finally:  # stopped (end of round): keep the searched decisions of unfinished games
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         for ex in getattr(t, "live", []):
             t.save(ex)
+    if recycle is not None:
+        print(f"[teacher] {recycle.args[0]:.1f} GB RAM: saved {t.saved} games, restarting in place", flush=True)
+        args = list(argv if argv is not None else sys.argv[1:])
+        if "--seed" in args:
+            i = args.index("--seed")
+            args[i + 1] = str(int(args[i + 1]) + 1)
+        else:
+            args += ["--seed", str(a.seed + 1)]
+        os.execv(sys.executable, [sys.executable, "-u", "-m", "yuginath.teacher", *args])
     print(f"[teacher] done: {t.saved} games, {t.decisions} searched decisions", flush=True)
     return 0
 
