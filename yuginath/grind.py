@@ -111,10 +111,14 @@ def start_teachers(cfg: dict, model: str, out: Path, a, seed: int) -> list[subpr
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
     if a.search_gpu:  # batched teacher (yuginath/teacher.py): network on the GPU, small memory cap
         env.pop("JAX_PLATFORMS", None)
-        env["XLA_PYTHON_CLIENT_MEM_FRACTION"] = ".12"
+        # Allocate only what's used (~0.8 GB each incl. CUDA context); a fixed .12 fraction
+        # (1.3 GB each) ran the 12 GB card out of memory with 4 teachers + PPO (2026-12-03).
+        env.pop("XLA_PYTHON_CLIENT_MEM_FRACTION", None)
+        env["XLA_PYTHON_CLIENT_ALLOCATOR"] = "platform"
     worlds = [int(x) for x in str(a.search_worlds).split(",")]
     procs = []
-    for i in range(a.search_workers):
+
+    def launch(i: int, restart: int = 0) -> subprocess.Popen:
         if a.search_gpu:
             cmd = ["taskset", "-c", teach_cpus[i], python, "-u", "-m", "yuginath.teacher",
                    str(Path(model).resolve()), str(out / f"w{i}"),
@@ -122,7 +126,7 @@ def start_teachers(cfg: dict, model: str, out: Path, a, seed: int) -> list[subpr
                    "--opponents", str(Path(t["opponent_decks"]).resolve()) if t.get("opponent_decks") else "",
                    "--code-list-file", str(Path(t["code_list_file"]).resolve()),
                    "--num-embeddings", str(t["num_embeddings"]), "--games", str(a.search_games),
-                   "--worlds", str(worlds[i % len(worlds)]), "--seed", str((seed + 1000 * i) % 2**31)]
+                   "--worlds", str(worlds[i % len(worlds)]), "--seed", str((seed + 1000 * i + 7 * restart) % 2**31)]
         else:
             cmd = ["taskset", "-c", teach_cpus[i], python, "-u", battle,
                "--search", "--search-next-turn", "--search-chains", "--search-budget", str(a.search_budget),
@@ -132,17 +136,47 @@ def start_teachers(cfg: dict, model: str, out: Path, a, seed: int) -> list[subpr
                "--checkpoint1", str(Path(model).resolve()), "--checkpoint2", str(Path(model).resolve()),
                "--num-episodes", "2000", "--num-envs", "2000", "--env-threads", "1",
                "--seed", str((seed + 1000 * i) % 2**31), "--verbose"]
-        log = open(out / f"w{i}.log", "w")
-        procs.append(subprocess.Popen(cmd, cwd=root / "scripts", env=env, stdout=log, stderr=subprocess.STDOUT,
-                                      stdin=subprocess.DEVNULL, preexec_fn=_teacher_session))
+        if a.search_gpu and restart:
+            cmd[cmd.index(str(out / f"w{i}"))] = str(out / f"w{i}-{restart}")
+        log = open(out / f"w{i}.log", "a")
+        return subprocess.Popen(cmd, cwd=root / "scripts", env=env, stdout=log, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, preexec_fn=_teacher_session)
+
+    for i in range(a.search_workers):
+        procs.append(launch(i))
+    procs_ref = {"stop": False, "restarts": 0}
+
+    def supervise():
+        # A teacher that dies mid-round (GPU out of memory, engine error) is restarted, up to 3x each.
+        tries = [0] * len(procs)
+        # PDEATHSIG follows the thread that spawned a child: stay alive until every teacher
+        # has exited, or a restarted one would be killed while saving its last games.
+        while not (procs_ref["stop"] and all(p.poll() is not None for p in procs)):
+            time.sleep(2 if procs_ref["stop"] else 20)
+            for i, p in enumerate(procs):
+                if procs_ref["stop"] or p.poll() is None or tries[i] >= 3:
+                    continue
+                tries[i] += 1
+                procs_ref["restarts"] += 1
+                print(f"[grind] teacher {i} exited ({p.returncode}); restart {tries[i]}", flush=True)
+                procs[i] = launch(i, tries[i])
+                with open(out.parent / "pids", "a") as f:
+                    f.write(f"{procs[i].pid}\n")
+
+    import threading
+    threading.Thread(target=supervise, daemon=True).start()
+    procs_ref["procs"] = procs
     with open(out.parent / "pids", "a") as f:
         f.writelines(f"{p.pid}\n" for p in procs)
     print(f"[grind] look-ahead: {len(procs)} teacher workers on {Path(model).name[:12]}"
           + (f" (worlds per worker {a.search_worlds}; 0 = sees hidden cards)" if a.search_gpu else ""), flush=True)
-    return procs
+    return procs_ref
 
 
-def stop_teachers(procs: list[subprocess.Popen], base: Path | None = None) -> None:
+def stop_teachers(procs, base: Path | None = None) -> None:
+    if isinstance(procs, dict):  # from start_teachers: stop the supervisor first
+        procs["stop"] = True
+        procs = procs.get("procs", [])
     for p in procs:
         try:
             os.killpg(p.pid, signal.SIGTERM)
