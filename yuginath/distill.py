@@ -154,27 +154,79 @@ def main(argv=None) -> int:
           f"network already plays the search's move {base_match:.1%} of the time", flush=True)
 
     rng = np.random.default_rng(a.seed)
-    history = []
+    # Hold out 5% of decisions to check the result on positions it didn't train on.
+    perm = rng.permutation(N)
+    n_hold = min(max(a.batch, N // 20), N // 2)
+    hold, train_idx = perm[:n_hold], perm[n_hold:]
+
+    @jax.jit
+    def evaluate(params, b):
+        logits, value = apply(params, b)
+        lp = jax.nn.log_softmax(logits)
+        valid = b["base_logp"] > -1e8
+        return (jnp.argmax(logits, -1), jnp.sum(jnp.where(valid, jnp.exp(b["base_logp"]) * (b["base_logp"] - lp), 0.0), -1),
+                jnp.all(jnp.isfinite(jnp.where(valid, logits, 0.0)), -1) & jnp.isfinite(value))
+
+    def held_out(params):
+        moves, kls, ok = [], [], []
+        for s in range(0, len(hold) - a.batch + 1, a.batch):
+            idx = hold[s:s + a.batch]
+            b = batch(idx)
+            b["base_logp"] = jnp.asarray(data["base_logp"][idx])
+            m, k, f = (np.asarray(x) for x in evaluate(params, b))
+            moves.append(m); kls.append(k); ok.append(f)
+        moves, kls, ok = np.concatenate(moves), np.concatenate(kls), np.concatenate(ok)
+        used = hold[:len(moves)]
+        return {"finite": float(ok.mean()), "search_match": float(np.mean(moves == data["action"][used])),
+                "base_match": float(np.mean(moves == data["base_logp"][used].argmax(-1))), "kl": float(np.mean(kls))}
+
+    def finite(tree):
+        return all(bool(jnp.all(jnp.isfinite(x))) for x in jax.tree.leaves(tree))
+
+    before = held_out(params)
+    print(f"[distill] held-out before: " + " ".join(f"{k}={v:.4f}" for k, v in before.items()), flush=True)
+    history, good, stop = [], params, ""
     for epoch in range(a.epochs):
-        order = rng.permutation(N)
+        order = rng.permutation(train_idx)
         sums, n = {}, 0
-        for s in range(0, N - a.batch + 1, a.batch):  # fixed batch shape: one compile
+        for s in range(0, len(order) - a.batch + 1, a.batch):  # fixed batch shape: one compile
             idx = order[s:s + a.batch]
             b = batch(idx)
             for k in ("base_logp", "target", "value_target", "has_q"):
                 b[k] = jnp.asarray(data[k][idx])
             params, opt_state, stats = step(params, opt_state, b)
+            stats = {k: float(v) for k, v in stats.items()}
+            if not all(np.isfinite(v) for v in stats.values()):
+                stop = f"non-finite loss at epoch {epoch + 1} step {n + 1}: {stats}"
+                break
             for k, v in stats.items():
-                sums[k] = sums.get(k, 0.0) + float(v)
+                sums[k] = sums.get(k, 0.0) + v
             n += 1
-        stats = {k: v / n for k, v in sums.items()}
+        if stop:
+            break
+        if not finite(params):
+            stop = f"non-finite weights after epoch {epoch + 1}"
+            break
+        stats = {k: v / max(n, 1) for k, v in sums.items()}
+        h = held_out(params)
+        stats.update({f"held_{k}": v for k, v in h.items()})
         history.append(stats)
         print(f"[distill] epoch {epoch + 1}: " + " ".join(f"{k}={v:.4f}" for k, v in stats.items()), flush=True)
-
+        # Sanity: the network must stay sane on positions it never trained on.
+        if h["finite"] < 1.0 or h["base_match"] < 0.6 or h["kl"] > 0.5:
+            stop = f"held-out check failed after epoch {epoch + 1}: {h}"
+            break
+        good = params
+    if stop:
+        print(f"[distill] STOPPED: {stop}; keeping the last good weights", flush=True)
+    if good is base_params:
+        print(json.dumps({"out": None, "decisions": N, "games": data["files"], "base_match": round(base_match, 4),
+                          "reason": stop or "no epoch finished"}), flush=True)
+        return 3
     with open(a.out, "wb") as f:
-        f.write(flax.serialization.to_bytes(params))
+        f.write(flax.serialization.to_bytes(good))
     print(json.dumps({"out": a.out, "decisions": N, "games": data["files"], "base_match": round(base_match, 4),
-                      "final": history[-1]}), flush=True)
+                      "held_before": before, "final": history[-1] if history else {}, "stopped": stop}), flush=True)
     return 0
 
 

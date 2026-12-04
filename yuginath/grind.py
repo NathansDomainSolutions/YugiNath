@@ -217,7 +217,11 @@ def distill_round(cfg: dict, base: Path, rnd: int, cand: str, a, seed: int) -> t
     except subprocess.TimeoutExpired:
         print("[grind] distillation timed out; using the plain candidate", flush=True)
         return cand, info
+    (base / "teacher" / f"distill-r{rnd:04d}.log").write_text(proc.stdout + proc.stderr[-20000:])
     last = [l for l in proc.stdout.splitlines() if l.startswith("{")]
+    if last and not json.loads(last[-1]).get("out"):
+        print(f"[grind] distillation refused: {json.loads(last[-1]).get('reason')}; using the plain candidate", flush=True)
+        return cand, info
     if proc.returncode != 0 or not last:
         sys.stderr.write(proc.stdout[-1500:] + proc.stderr[-3000:])
         print(f"[grind] distillation failed (exit {proc.returncode}); using the plain candidate", flush=True)
