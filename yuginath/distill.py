@@ -62,6 +62,15 @@ def load_targets(dirs: list[str], max_files: int = 0) -> dict:
     if not parts:
         return {}
     data = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
+    # Drop any row with a non-finite number outside the intentional NaNs of unsearched moves.
+    ok = np.ones(len(data["targets"]), bool)
+    for k, v in data.items():
+        if v.dtype.kind == "f":
+            x = np.nan_to_num(v, nan=0.0) if k == "q" else v
+            ok &= np.isfinite(x.reshape(len(x), -1)).all(1)
+    if not ok.all():
+        print(f"[distill] dropped {int((~ok).sum())} rows with non-finite values", file=sys.stderr)
+        data = {k: v[ok] for k, v in data.items()}
     data["action"] = data.pop("targets").argmax(-1).astype(np.int32)
     data["files"] = len(parts)
     return data
@@ -108,13 +117,14 @@ def main(argv=None) -> int:
         pb = jnp.exp(b["base_logp"])
         kl = jnp.sum(jnp.where(valid, pb * (b["base_logp"] - logp), 0.0), axis=-1)
         vt = b["value_target"]
-        vl = b["has_q"] * (value - vt) ** 2
+        vl = jnp.where(b["has_q"] > 0, (value - vt) ** 2, 0.0)
         loss = jnp.mean(ce + a.kl_coef * kl) + a.value_coef * jnp.sum(vl) / jnp.maximum(jnp.sum(b["has_q"]), 1.0)
         return loss, {"ce": jnp.mean(ce), "kl": jnp.mean(kl),
                       "vloss": jnp.sum(vl) / jnp.maximum(jnp.sum(b["has_q"]), 1.0),
                       "match": jnp.mean(jnp.argmax(logits, -1) == b["action"])}
 
-    opt = optax.chain(optax.clip_by_global_norm(1.0), optax.adam(a.lr))
+    # Skip (don't apply) any update whose gradients aren't finite.
+    opt = optax.apply_if_finite(optax.chain(optax.clip_by_global_norm(1.0), optax.adam(a.lr)), 20)
     opt_state = opt.init(params)
 
     @jax.jit
@@ -186,6 +196,7 @@ def main(argv=None) -> int:
     before = held_out(params)
     print(f"[distill] held-out before: " + " ".join(f"{k}={v:.4f}" for k, v in before.items()), flush=True)
     history, good, stop = [], params, ""
+    skipped = streak = 0
     for epoch in range(a.epochs):
         order = rng.permutation(train_idx)
         sums, n = {}, 0
@@ -197,8 +208,13 @@ def main(argv=None) -> int:
             params, opt_state, stats = step(params, opt_state, b)
             stats = {k: float(v) for k, v in stats.items()}
             if not all(np.isfinite(v) for v in stats.values()):
-                stop = f"non-finite loss at epoch {epoch + 1} step {n + 1}: {stats}"
-                break
+                skipped += 1  # apply_if_finite already threw this update away
+                streak += 1
+                if streak >= 20:
+                    stop = f"20 non-finite batches in a row at epoch {epoch + 1}: {stats}"
+                    break
+                continue
+            streak = 0
             for k, v in stats.items():
                 sums[k] = sums.get(k, 0.0) + v
             n += 1
@@ -208,6 +224,7 @@ def main(argv=None) -> int:
             stop = f"non-finite weights after epoch {epoch + 1}"
             break
         stats = {k: v / max(n, 1) for k, v in sums.items()}
+        stats["skipped"] = skipped
         h = held_out(params)
         stats.update({f"held_{k}": v for k, v in h.items()})
         history.append(stats)

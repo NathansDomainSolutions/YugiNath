@@ -208,7 +208,11 @@ class Teacher:
                     action = int(acts[int(np.argmax(scores))])
                     onehot = np.zeros(NUM_OPTIONS, np.float32)
                     onehot[action] = 1.0
-                    ex.append((duel.obs, prev, onehot, q, probs.astype(np.float32), float(value)))
+                    # A non-finite network output on one position poisoned a whole distill
+                    # (round 30, 2026-12-03): never save one.
+                    if np.isfinite(probs).all() and np.isfinite(value) and np.isfinite(q[~np.isnan(q)]).all() \
+                            and all(np.isfinite(x).all() for x in prev):
+                        ex.append((duel.obs, prev, onehot, q, probs.astype(np.float32), float(value)))
                 duel.step(action)
         finally:
             duel.close()
