@@ -239,7 +239,9 @@ def distill_round(cfg: dict, base: Path, rnd: int, cand: str, a, seed: int) -> t
         print(f"[grind] look-ahead A/B failed: {e}; using the plain candidate", flush=True)
         return cand, info
     info["ab"] = ev["win_rate"]
-    use = ev["win_rate"] >= 0.5
+    # Ties go to look-ahead: 256 games can't tell 46-54% apart, and the distilled model carries
+    # search knowledge plain PPO never saw. The gate against the best still decides promotion.
+    use = ev["win_rate"] >= a.lookahead_min
     info["used"] = int(use)
     print(f"[grind] look-ahead model vs plain PPO model: {ev['win_rate']:.1%} -> "
           + ("using look-ahead" if use else "using plain PPO"), flush=True)
@@ -430,6 +432,8 @@ def add_parser(sub) -> None:
                    help="per GPU teacher: 0 = search sees hidden cards, N = N sampled worlds (no peeking)")
     g.add_argument("--search-games", type=int, default=64, help="games each GPU teacher plays at once")
     g.add_argument("--search-budget", type=float, default=1.0, help="seconds of look-ahead per teacher decision")
+    g.add_argument("--lookahead-min", type=float, default=0.46,
+                   help="use the look-ahead model unless it wins less than this against plain PPO")
     g.add_argument("--search-keep-rounds", type=int, default=3, help="distil targets from this many recent rounds")
     g.add_argument("--distill-epochs", type=int, default=3)
     g.add_argument("--distill-lr", type=float, default=3e-5)
